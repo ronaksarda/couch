@@ -447,8 +447,11 @@ export function answerPick(index: number) {
 /** Confirm sheet tap. Ids are checked again inside the step (single use, bound to this request, 60 s). */
 export function answerConfirm(id: string, yes: boolean) {
   if (pending?.kind !== 'confirm' || id !== sheetId) return;
-  void resume({ yes });
+  return resume({ yes }); // the watch waits on it to collect the follow-up lines
 }
+
+/** A request is running and not waiting on a pick or confirm. */
+export const busy = () => current !== null && pending === null;
 
 /** A new request. While a pick is open, "second"/"none" answers it; anything else cancels the old request and starts fresh. */
 export async function request(text: string, stalled = false, preset: Step[] | null = null) {

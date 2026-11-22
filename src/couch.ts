@@ -266,6 +266,7 @@ function overSprite(clientX: number, clientY: number): boolean {
 const FAST: GuyState[] = ['departing', 'driving', 'arriving', 'working', 'returning', 'parking', 'talking'];
 let last = performance.now();
 let wake = 0;
+let audioLevel: (() => number) | null = null; // declared before first loop() call (TDZ)
 function loop() {
   const now = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -288,7 +289,6 @@ const bubble = $<HTMLDivElement>('bubble');
 let bubbleTimer = 0;
 let player: HTMLAudioElement | null = null;
 let audioCtx: AudioContext | null = null;
-let audioLevel: (() => number) | null = null;
 
 function spoken(id: number) {
   api.send({ c: 'spoken', id });
@@ -306,12 +306,13 @@ function typeOut(text: string): number {
   }
   let i = 0;
   let total = 0;
-  for (const ch of text) total += /[.,!?]/.test(ch) ? 200 : 32;
+  for (const ch of text) total += /[.,!?]/.test(ch) ? 80 : 18;
   const step = () => {
     i++;
     bubble.textContent = text.slice(0, i);
+    bubble.scrollTop = bubble.scrollHeight;
     if (!audioLevel) mouth = i < text.length ? 0.3 : 0;
-    if (i < text.length) typeTimer = window.setTimeout(step, /[.,!?]/.test(text[i - 1]) ? 200 : 32);
+    if (i < text.length) typeTimer = window.setTimeout(step, /[.,!?]/.test(text[i - 1]) ? 80 : 18);
   };
   step();
   return total;
@@ -326,7 +327,7 @@ let waitAudio = 0;
 
 function enqueue(id: number, text: string) {
   queue.push({ id, text });
-  while (queue.length > 2) queue.shift(); // fell behind: skip stale lines, keep the newest
+  while (queue.length > 5) queue.shift();
   pump();
 }
 
@@ -348,9 +349,9 @@ function pump() {
   bubble.hidden = false;
   const typing = typeOut(it.text);
   if (it.bytes) return play(it);
-  // Voice on: wait a moment for the audio. Voice off or slow voice: read time, then move on.
-  const read = typing + Math.max(1600, it.text.length * 55);
-  waitAudio = window.setTimeout(() => finish(it), voiceOn ? Math.max(read, 2500) : read);
+  // Voice on: wait for the audio stream or finish after reading time
+  const read = typing + Math.max(2000, it.text.length * 55);
+  waitAudio = window.setTimeout(() => finish(it), voiceOn ? Math.max(read, 8000) : read);
 }
 
 function finish(it: Line) {
@@ -359,7 +360,7 @@ function finish(it: Line) {
   active = null;
   spoken(it.id);
   if (queue.length) return pump();
-  bubbleTimer = window.setTimeout(() => (bubble.hidden = true), 2500); // time to finish reading
+  bubbleTimer = window.setTimeout(() => (bubble.hidden = true), 3000); // time to finish reading
 }
 
 function stopAudio() {
@@ -399,7 +400,6 @@ function play(it: Line) {
   };
   el.addEventListener('ended', end);
   el.addEventListener('error', end);
-  el.addEventListener('pause', end); // paused from outside: move on instead of hanging
   void el.play().catch(end);
 }
 

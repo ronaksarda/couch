@@ -14,7 +14,8 @@ import { chunks, extractText, fileAttrs } from './extract';
 import { fmtDate, fmtSize, ids, ref, rt, ToolError, type Ctx, type Item, type Tool } from './rt';
 
 // "Open" must never run a program: that is T3 (shell/script execution, installing software).
-const EXECUTABLE = /\.(exe|com|bat|cmd|msi|msix|appx|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|pif|cpl|lnk|url|reg|jar|dll|sys|inf|application|gadget|msc|appref-ms|settingcontent-ms)$/i;
+const EXECUTABLE =
+  /\.(exe|com|bat|cmd|msi|msix|msixbundle|appx|appxbundle|appinstaller|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|pif|cpl|lnk|url|website|reg|jar|dll|sys|inf|application|gadget|msc|appref-ms|settingcontent-ms|chm|scf|xll|diagcab|library-ms|search-ms|searchconnector-ms)$/i;
 export const isExecutable = (p: string) => EXECUTABLE.test(p);
 
 let worker: Worker | null = null;
@@ -82,7 +83,9 @@ async function runSearch(q: Query, ctx: Ctx, again = false): Promise<{ items: It
   // Local brain: Gemma reranks the top 10 (nothing leaves the machine). Cloud brain: code order only.
   if (!clearWinner && hits.length > 2 && (getProvider() === 'ollama' || rt.settings().sendFileNames)) {
     const desc = [...q.keywords, ...q.nameHints].join(' ');
-    const best = await rank(desc, hits.map((h) => `${h.name} | ${basename(h.folder)} | ${fmtDate(h.mtime)} | ${h.snippet}`), 5, ctx.signal);
+    // File text goes to a cloud brain only when the user allowed contents, not just names.
+    const text = getProvider() === 'ollama' || rt.settings().sendFileContents;
+    const best = await rank(desc, hits.map((h) => `${h.name} | ${basename(h.folder)} | ${fmtDate(h.mtime)}${text ? ` | ${h.snippet}` : ''}`), 5, ctx.signal);
     if (best.length) ordered = [...best.map((i) => hits[i]), ...hits.filter((_, i) => !best.includes(i))];
   }
   const items = ids(ordered.map(toItem));
@@ -133,9 +136,9 @@ async function openInBrowser(path: string): Promise<boolean> {
   const reg = (args: string[]) => new Promise<string>((res) => execFile('reg', args, { windowsHide: true }, (_e, out) => res(String(out ?? ''))));
   const prog = /ProgId\s+REG_SZ\s+(\S+)/.exec(await reg(['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId']))?.[1];
   const cmd = prog && /REG_\w+\s+"([^"]+\.exe)"/i.exec(await reg(['query', `HKCR\\${prog}\\shell\\open\\command`, '/ve']))?.[1];
-  const exe = cmd || 'msedge.exe'; // Edge ships with Windows
+  if (!cmd) return false; // the caller falls back to shell.openPath; never build a cmd.exe line from a file name
   return new Promise((res) => {
-    const child = spawn(exe, [url], { detached: true, stdio: 'ignore', windowsHide: false, shell: !cmd });
+    const child = spawn(cmd, [url], { detached: true, stdio: 'ignore', windowsHide: false });
     child.on('error', () => res(false));
     child.on('spawn', () => (child.unref(), res(true)));
   });

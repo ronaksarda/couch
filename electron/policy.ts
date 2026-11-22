@@ -98,6 +98,9 @@ export const catalog = {
   'screen.dim': tool(1, 'screenPoint', 'Dim the SCREEN (display) 0 to 85 percent. 0 restores.', z.object({ level: z.number() }).strict()),
   'screen.brightness': tool(1, 'screenPoint', 'Set the real SCREEN brightness 5 to 100, or "up"/"down".', z.object({ level: z.union([z.number(), z.enum(['up', 'down'])]) }).strict()),
   'app.launch': tool(1, 'screenPoint', 'Launch an installed app by name.', z.object({ name: Short(80) }).strict()),
+  'system.volume': tool(1, 'screenPoint', 'Windows SYSTEM volume up, down, or toggle mute (the whole PC, not the in-app player).', z.object({ action: z.enum(['up', 'down', 'mute']) }).strict()),
+  'system.lock': tool(1, 'screenPoint', 'Lock the PC (Windows lock screen).', z.object({}).strict()),
+  'system.sleep': tool(2, 'screenPoint', 'Put the PC to sleep.', z.object({}).strict()),
   'timer.set': tool(1, 'screenPoint', 'Reminder after N minutes with a label.', z.object({ minutes: z.number().positive().max(10080), label: Short(120) }).strict()),
   'clipboard.copy': tool(1, 'screenPoint', 'Copy given text, or a result file path, to the clipboard.', z.object({ text: Short(2000).optional(), ref: Ref.optional() }).strict()),
   'schedule.add': tool(
@@ -142,7 +145,7 @@ export const T3 = ['shell', 'delete', 'email', 'message', 'payment', 'password',
 
 // ---------- dynamic tiers (devices) ----------
 
-const RISKY_KINDS = new Set(['lock', 'garage', 'door', 'gate']);
+export const RISKY_KINDS = new Set(['lock', 'garage', 'door', 'gate']);
 
 /** Tier of one step. Unlocking and opening doors/garages always need a confirm. */
 export function tierOf(step: Step, deviceKind?: string): Tier {
@@ -504,6 +507,14 @@ export function quickSteps(text: string): Step[] | null {
   // notes: "take a note buy milk", "note: call the plumber"
   if ((m = /^(?:take a note|make a note|add a note|note down|note|jot down)(?: that| saying)? (.{2,500})$/.exec(t)))
     return [{ tool: 'note.add', args: { text: text.replace(/^.*?\b(note|jot down)\b[:,]?\s*(that |saying )?/i, '').trim().slice(0, 500) } }];
+  // whole-PC volume and power, the watch remote's main commands: "volume up", "turn it down", "louder", "mute", "lock the pc"
+  const vol = (dir: string, more: string) =>
+    new RegExp(`^(?:turn (?:it |the (?:volume|sound) )?${dir}|turn ${dir} the (?:volume|sound)|(?:volume|sound) ${dir}|${more})$`).test(t);
+  if (vol('up', 'louder|(?:increase|raise) (?:the )?(?:volume|sound)')) return [{ tool: 'system.volume', args: { action: 'up' } }];
+  if (vol('down', 'quieter|softer|(?:decrease|lower|reduce) (?:the )?(?:volume|sound)')) return [{ tool: 'system.volume', args: { action: 'down' } }];
+  if (/^(?:un)?mute(?: (?:it|the (?:pc|computer|laptop|sound|volume)))?$/.test(t)) return [{ tool: 'system.volume', args: { action: 'mute' } }];
+  if (/^lock (?:the |my )?(?:pc|computer|laptop|screen)$/.test(t)) return [{ tool: 'system.lock', args: {} }];
+  if (/^(?:put (?:the |my )?(?:pc|computer|laptop) to sleep|sleep (?:the |my )?(?:pc|computer|laptop))$/.test(t)) return [{ tool: 'system.sleep', args: {} }];
   return null;
 }
 

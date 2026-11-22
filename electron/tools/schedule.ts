@@ -3,7 +3,7 @@ import { Notification } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkScheduledStep, type Step } from '../policy';
+import { catalog, checkScheduledStep, type Step, type ToolName } from '../policy';
 import { line } from '../persona';
 import { fmtDate, ids, rt, ToolError, type Tool } from './rt';
 
@@ -93,7 +93,9 @@ export const scheduleTools: Record<string, Tool<any>> = {
       if (checkScheduledStep(a.step)) throw new ToolError("I can't schedule that. It needs a yes every time.", 'refuse');
       const at = a.inMinutes ? Date.now() + a.inMinutes * 60_000 : new Date(String(a.at)).getTime();
       if (!Number.isFinite(at)) throw new ToolError("That time doesn't make sense.", 'clarify');
-      const e = add(a.label, at <= Date.now() && a.repeat !== 'none' ? (next({ id: '', label: '', at, repeat: a.repeat, step: null }) ?? at) : at, a.repeat, a.step);
+      // Save the parsed args: schema defaults (nameHints, extensions...) must be there when the step fires later.
+      const step = a.step && { ...a.step, args: catalog[a.step.tool as ToolName].args.parse(a.step.args) as Record<string, unknown> };
+      const e = add(a.label, at <= Date.now() && a.repeat !== 'none' ? (next({ id: '', label: '', at, repeat: a.repeat, step: null }) ?? at) : at, a.repeat, step);
       return { say: `Scheduled ${when(e.at)}${a.repeat !== 'none' ? `, ${a.repeat}` : ''}.` };
     },
   },

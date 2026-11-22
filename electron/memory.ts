@@ -50,7 +50,7 @@ export async function initMemory(userData: string): Promise<string | null> {
   profile = readJson<Profile | null>('profile.json', null);
   facts = readJson<string[]>('facts.json', []).filter((f) => typeof f === 'string').slice(-50); // local copy: the profile survives restarts without Mongo
   const uri = process.env.MONGODB_URI;
-  if (!uri) return "No MONGODB_URI, so history won't be saved. Everything else works.";
+  if (!uri) return null; // Mongo not set up on purpose: local files keep everything, no need to say it every launch
   try {
     client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: 'couch' });
     await client.connect().catch(async (e: Error) => {

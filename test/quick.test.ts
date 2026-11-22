@@ -24,6 +24,20 @@ describe('instant commands (no brain call)', () => {
     expect(quickSteps('play some music on youtube music')).toBeNull();
   });
 
+  it('whole-PC volume, lock and sleep (watch remote)', () => {
+    const v = (action: string) => [{ tool: 'system.volume', args: { action } }];
+    expect(quickSteps('volume up')).toEqual(v('up'));
+    expect(quickSteps('Turn the volume down please.')).toEqual(v('down'));
+    expect(quickSteps('turn it up')).toEqual(v('up'));
+    expect(quickSteps('louder')).toEqual(v('up'));
+    expect(quickSteps('mute')).toEqual(v('mute'));
+    expect(quickSteps('lock the PC')).toEqual([{ tool: 'system.lock', args: {} }]);
+    expect(quickSteps('put my laptop to sleep')).toEqual([{ tool: 'system.sleep', args: {} }]);
+    expect(judgeStep(quickSteps('lock my computer')![0], { userText: 'lock my computer' }).mode).toBe('auto');
+    expect(judgeStep(quickSteps('sleep the pc')![0], { userText: 'sleep the pc' }).mode).not.toBe('auto'); // still asks yes/no
+    for (const t of ['turn up the lights', 'lock the front door', 'turn it up and play jazz']) expect(quickSteps(t), t).toBeNull();
+  });
+
   it('real screen brightness', () => {
     const b = (level: unknown) => [{ tool: 'screen.brightness', args: { level } }];
     expect(quickSteps('reduce the brightness of my screen')).toEqual(b('down'));

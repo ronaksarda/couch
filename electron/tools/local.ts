@@ -130,6 +130,30 @@ export const localTools: Record<string, Tool<any>> = {
       return { say: `Opening ${uniq[0].name}. Slowly.` };
     },
   },
+  'system.volume': {
+    async run(a: { action: 'up' | 'down' | 'mute' }) {
+      // Windows media keys: 175 up, 174 down, 173 mute. One press moves 2 percent, so up/down press five times.
+      const key = { up: 175, down: 174, mute: 173 }[a.action];
+      await ps(`$w = New-Object -ComObject WScript.Shell; 1..${a.action === 'mute' ? 1 : 5} | ForEach-Object { $w.SendKeys([char]${key}) }`);
+      return { say: a.action === 'mute' ? 'Mute toggled.' : `Volume ${a.action}.` };
+    },
+  },
+  'system.lock': {
+    async run() {
+      spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => undefined).unref();
+      return { say: 'Locked. Nobody touches my PC.' };
+    },
+  },
+  'system.sleep': {
+    async prepare() {
+      return { action: 'Put the PC to sleep', source: '-', dest: '-', size: '-', fingerprint: async () => 'sleep' };
+    },
+    async run() {
+      // Wait a few seconds: the reply must reach the watch before the Wi-Fi goes down.
+      setTimeout(() => void ps("Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)").catch(() => undefined), 3000);
+      return { say: 'Going to sleep. Finally, a good idea.' };
+    },
+  },
   'note.add': {
     async run(a: { text: string }) {
       const dir = join(app.getPath('documents'), 'Couch');

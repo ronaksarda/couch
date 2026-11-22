@@ -12,9 +12,9 @@ const { hideFileNames } = await import('../electron/workflow');
 describe('memory without MongoDB', () => {
   const dir = mkdtempSync(join(tmpdir(), 'couch-mem-'));
 
-  it('runs in memory and says history will not be saved (edges 46-47)', async () => {
+  it('runs on local files without MongoDB, and stays quiet when none is set up (edges 46-47)', async () => {
     delete process.env.MONGODB_URI;
-    expect(await memory.initMemory(dir)).toMatch(/history won't be saved/);
+    expect(await memory.initMemory(dir)).toBeNull();
     expect(memory.getInstallId()).toMatch(/^[0-9a-f-]{36}$/);
     expect(readFileSync(join(dir, 'install-id'), 'utf8')).toBe(memory.getInstallId());
   });

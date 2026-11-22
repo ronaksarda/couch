@@ -37,7 +37,7 @@ describe('tool catalog tiers', () => {
     const expected: Record<string, number> = {
       'file.search': 0, 'file.read': 0, 'file.open': 1, 'file.reveal': 1, 'file.copy': 2, 'file.move': 2, 'file.undo': 1,
       'note.add': 1, 'web.find': 0, 'web.read': 0, 'web.download': 2, 'web.open': 1,
-      'media.search': 0, 'media.play': 1, 'media.control': 1, 'screen.dim': 1, 'screen.brightness': 1, 'screen.look': 2, 'app.launch': 1, 'timer.set': 1, 'clipboard.copy': 1,
+      'media.search': 0, 'media.play': 1, 'media.control': 1, 'screen.dim': 1, 'screen.brightness': 1, 'screen.look': 2, 'app.launch': 1, 'system.volume': 1, 'system.lock': 1, 'system.sleep': 2, 'timer.set': 1, 'clipboard.copy': 1,
       'schedule.add': 1, 'schedule.list': 0, 'schedule.cancel': 1,
       'device.list': 0, 'device.status': 0, 'device.set': 1, 'device.scene': 1, 'device.discover': 0, 'device.add': 2, 'device.remove': 2,
     };

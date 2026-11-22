@@ -15,7 +15,7 @@ describe('tool registry', () => {
 
   it('"open" never runs programs', async () => {
     const { isExecutable } = await import('../electron/tools/files');
-    for (const f of ['setup.exe', 'run.BAT', 'x.ps1', 'a.lnk', 'b.msi', 'c.hta', 'd.js', 'e.scr']) expect(isExecutable(f), f).toBe(true);
+    for (const f of ['setup.exe', 'run.BAT', 'x.ps1', 'a.lnk', 'b.msi', 'c.hta', 'd.js', 'e.scr', 'invoice.chm', 'x.scf', 'y.xll', 'z.website', 'q.search-ms', 'a.appinstaller']) expect(isExecutable(f), f).toBe(true);
     for (const f of ['lease.pdf', 'budget.xlsx', 'notes.md', 'photo.jpg']) expect(isExecutable(f), f).toBe(false);
   });
 });

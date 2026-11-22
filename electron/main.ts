@@ -24,12 +24,14 @@ import { playerBounds } from './tools/media';
 import { cancelSchedule, listSchedules, startSchedules } from './tools/schedule';
 import { cleanupSessions } from './tools/web';
 import { rt, type Item } from './tools/rt';
+import { startWatch, watchCert, type WatchReply } from './watch';
 
 // Chromium gives audio "focus" to one player at a time: a video starting paused his voice. Both play now.
 app.commandLine.appendSwitch('disable-features', 'AudioFocusEnforcement,MediaSessionService,HardwareMediaKeyHandling');
 
 // Keys: a .env next to the app (dev), or in the user data folder (installed build). Never sent to the renderer.
-loadEnv({ path: [join(app.getAppPath(), '.env'), join(app.getPath('userData'), '.env')], quiet: true });
+// The user data file comes first: dotenv keeps the first value it sees, even an empty one copied from .env.example.
+loadEnv({ path: [join(app.getPath('userData'), '.env'), join(app.getAppPath(), '.env')], quiet: true });
 initTrace(); // Sentry must start before the app is ready; it is a no-op without SENTRY_DSN
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL; // set only by `npm run dev`
@@ -64,6 +66,7 @@ let sayId = 0;
 let popupMoved = false; // the user dragged the results popup somewhere: keep it there
 let sleepTimer: NodeJS.Timeout | null = null;
 let sulkTimer: NodeJS.Timeout | null = null;
+let watchOut: WatchReply | null = null; // what he says during a watch request, sent back to the watch
 
 // ---------- helpers ----------
 
@@ -97,6 +100,7 @@ function sulk() {
 function say(text: string, cacheAudio = false) {
   const id = ++sayId;
   emit(couch, { t: 'say', id, text });
+  watchOut?.reply.push(text);
   demoLog({ say: text, id });
   if (text.length > 100 && results) showCard('Mr. Couch', text); // the bubble fits about 3 lines: the whole answer goes in the popup too
   if (guy === 'idle') setGuy('talking');
@@ -140,24 +144,29 @@ function createCouch() {
     maximizable: false,
     minimizable: false,
     fullscreenable: false,
-    skipTaskbar: true,
+    skipTaskbar: false,
     hasShadow: false,
     alwaysOnTop: true,
-    focusable: false, // idle couch never takes focus; the text box turns it on briefly
+    focusable: true,
     show: false,
     title: 'Couch',
+    icon: trayIcon(),
     webPreferences: { ...secure, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
   });
   // Z-order: 'floating' = HWND_TOPMOST on Windows. Stays above normal and borderless-fullscreen windows,
   // and lets exclusive-fullscreen games and video players cover it instead of fighting them.
-  couch.setAlwaysOnTop(true, 'floating');
-  couch.setIgnoreMouseEvents(true, { forward: true });
+  couch.setAlwaysOnTop(true, 'screen-saver');
   // Windows can nudge the size when crossing monitors with different scaling; force it back.
   couch.on('resize', () => {
     const [w, h] = couch.getSize();
     if (w !== COUCH_W || h !== COUCH_H) couch.setBounds({ ...couch.getBounds(), width: COUCH_W, height: COUCH_H });
   });
-  couch.once('ready-to-show', () => couch.showInactive());
+  const showCouch = () => {
+    couch.show();
+    couch.moveTop();
+  };
+  couch.once('ready-to-show', showCouch);
+  couch.webContents.once('did-finish-load', showCouch);
   couch.on('close', (e) => !quitting && e.preventDefault());
   void couch.loadURL(pageUrl('index'));
 }
@@ -277,9 +286,10 @@ async function pushDeviceList() {
 
 /** Lost him? Tray click brings the couch above everything (fullscreen browsers included) for 10 s, then back to normal. */
 function summon() {
-  couch.showInactive();
+  couch.show();
   couch.setAlwaysOnTop(true, 'screen-saver');
   couch.moveTop();
+  showResults(true);
   say('Here. Still sitting.');
   setTimeout(() => couch.setAlwaysOnTop(true, 'floating'), 10_000);
 }
@@ -384,6 +394,22 @@ function quitWithGoodbye() {
 
 const pickLine = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
+// "close yourself", "quit", "go away": everything shuts down, nothing left running.
+const isQuit = (text: string) =>
+  /^(please )?(close|quit|exit|shut ?down|turn off|go away|leave|kill|stop)( (yourself|the app|couch|now|everything|it all))*( please)?[.!]*$/i.test(text) && !/^stop[.!]*$/i.test(text);
+
+/** Run one watch request and collect what he says meanwhile. The couch window behaves exactly as for typed text. */
+async function forWatch(work: () => unknown): Promise<WatchReply> {
+  const out: WatchReply = { reply: [] };
+  watchOut = out;
+  try {
+    await work();
+  } finally {
+    if (watchOut === out) watchOut = null;
+  }
+  return out;
+}
+
 async function handleText(raw: string, stalled = false) {
   const text = raw.trim();
   if (isNoise(text)) {
@@ -405,10 +431,7 @@ async function handleText(raw: string, stalled = false) {
   if (/\b(what do you know about me|what do i like|my (\w+ )?(preferences|taste|favou?rites?)|do you (know|remember) (me|what i like))\b/i.test(text) && !knowsAnything()) {
     return void say("I don't know much yet. Say 'remember I love sci-fi', or 'ask me my preferences'.");
   }
-  // "close yourself", "quit", "go away": everything shuts down, nothing left running.
-  if (/^(please )?(close|quit|exit|shut ?down|turn off|go away|leave|kill|stop)( (yourself|the app|couch|now|everything|it all))*( please)?[.!]*$/i.test(text) && !/^stop[.!]*$/i.test(text)) {
-    return quitWithGoodbye();
-  }
+  if (isQuit(text)) return quitWithGoodbye();
   try {
     await workflow.request(text, stalled);
   } catch (e) {
@@ -653,7 +676,8 @@ function trayIcon() {
       if (y >= 6 && y <= 11 && x >= 13 && x <= 14) px(x, y, [150, 70, 40]); // arm
       if (y >= 12 && y <= 14 && (x === 3 || x === 4 || x === 11 || x === 12)) px(x, y, [30, 30, 30]); // wheels
     }
-  return nativeImage.createFromBitmap(buf, { width: 16, height: 16 });
+  const img = nativeImage.createFromBitmap(buf, { width: 16, height: 16 });
+  return nativeImage.createFromBuffer(img.toPNG());
 }
 
 async function checkBrain(announce: boolean) {
@@ -965,6 +989,7 @@ app.whenReady().then(() => {
       }
     },
     confirm: (id, info) => {
+      if (watchOut) watchOut.confirm = { id, summary: info.source === '-' ? info.action : `${info.action}: ${info.source}` };
       showResults(true);
       emit(results, { t: 'confirm', id, ...info });
     },
@@ -1013,6 +1038,7 @@ app.whenReady().then(() => {
   buildTray();
   registerHotkey();
   setGuy('idle');
+  summon();
   startSchedules();
   if (settings.onboarded || settings.roots.length) startFiles(); // folders were picked already, even if the questions were skipped
   else onboarding.startOnboarding(); // the index waits for the folder consent
@@ -1022,6 +1048,41 @@ app.whenReady().then(() => {
   if (process.env.COUCH_DEMO) void runDemo(process.env.COUCH_DEMO);
   // Real devices have no push channel here: refresh the panel every 15 s while it is visible.
   setInterval(() => devices.isVisible() && listDevices().some((d) => d.adapter !== 'sim') && void pushDeviceList(), 15_000).unref();
+  // Watch remote (WATCH_PLAN.md): off unless a token is set. Quit is refused from the watch: it could not reopen him.
+  const token = process.env.COUCH_WATCH_TOKEN ?? '';
+  if (token.length < 16) console.log('[couch] watch remote off: set COUCH_WATCH_TOKEN (16+ characters) to turn it on');
+  else {
+    const run = (text: string) => forWatch(() => (isQuit(text) ? say("Can't quit from the watch. Use the tray.") : handleText(text)));
+    const html = readFileSync(join(app.getAppPath(), 'electron', 'watch.html'), 'utf8');
+    void watchCert(userData).then((tls) =>
+      startWatch(
+        {
+          token,
+          html,
+          busy: workflow.busy,
+          showPin: (pin) => {
+            summon();
+            say(`Watch code: ${pin.split('').join(' ')}. Type it on the watch.`);
+          },
+          run,
+          // Same rule as the couch mic: voice off means no audio leaves the machine.
+          hear: async (bytes, mime) => {
+            if (!settings.voice || !sttReady()) return { reply: ['Voice is off on the PC. Use the keyboard.'] };
+            let text: string;
+            try {
+              text = (await transcribe(bytes, mime)).trim().slice(0, 300);
+            } catch (e) {
+              console.error('[couch] watch stt failed:', e instanceof Error ? e.name : 'unknown');
+              return { reply: ["Couldn't hear that. Try again."] };
+            }
+            return { heard: text, ...(await run(text)) };
+          },
+          confirm: (id, yes) => forWatch(() => workflow.answerConfirm(id, yes)),
+        },
+        tls,
+      ),
+    );
+  }
 });
 
 app.on('before-quit', () => {

@@ -5,13 +5,12 @@ import { join } from 'node:path';
 
 const API = 'https://api.elevenlabs.io/v1';
 const STT_MODEL = 'scribe_v2'; // verified in ElevenLabs docs (Oct 2026); PRD did not pin one
-const TTS_MODEL = 'eleven_flash_v2_5'; // ~470 ms vs ~820 ms for multilingual_v2 (measured Oct 2026)
+const TTS_MODEL = 'eleven_multilingual_v2'; // Top-tier natural human prosody
 const FORMAT = 'mp3_44100_128';
-// A lazy guy talks slowly: 0.85x speed, steady delivery. (ElevenLabs allows 0.7 to 1.2.)
-const VOICE = { speed: 0.85, stability: 0.6, similarity_boost: 0.75 };
+const VOICE = { speed: 1.0, stability: 0.5, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true };
 
 const key = () => process.env.ELEVENLABS_API_KEY ?? '';
-const voiceId = () => process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB'; // Adam, a premade voice every account has
+const voiceId = () => process.env.ELEVENLABS_VOICE_ID || 'CwhRBWXzGAHq8TQ4Fs17'; // Roger - natural conversational male
 
 export const sttReady = () => key() !== '';
 export const ttsReady = () => key() !== '' && voiceId() !== '';

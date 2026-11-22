@@ -3,7 +3,7 @@
 import { adapterFor, huePair, hueRequest, NotSetUp, readBridgeCert, shellyGen } from '../devices/adapters';
 import { discover, type Found } from '../devices/discover';
 import { addDevice, DeviceOffline, getScene, listDevices, removeDevice, resolveDevice, type DeviceEntry, type DeviceState } from '../devices/registry';
-import { clampValue, guardLanHost, tierOf, type Capability } from '../policy';
+import { clampValue, guardLanHost, RISKY_KINDS, tierOf, type Capability } from '../policy';
 import { targetVisible, type Target } from '../drive';
 import { ids, ref, rt, ToolError, type Ctx, type Item, type Outcome, type Tool } from './rt';
 
@@ -39,7 +39,8 @@ export function deviceTarget(query: string): Target | null {
 }
 export const deviceKindOf = (query: string) => {
   const r = resolveDevice(query);
-  return r.kind === 'one' ? r.device.kind : r.kind === 'group' ? r.devices[0].kind : undefined;
+  // A group is as risky as its riskiest member: "lights and garage" must still ask before opening the garage.
+  return r.kind === 'one' ? r.device.kind : r.kind === 'group' ? (r.devices.find((d) => RISKY_KINDS.has(d.kind)) ?? r.devices[0]).kind : undefined;
 };
 
 /** Device kind for a step, including the step inside a schedule ("every day at 7 open the garage"). */
