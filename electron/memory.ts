@@ -155,15 +155,26 @@ export async function recordPlay(title: string, channel: string) {
 }
 
 /** Forget me: Mongo docs, the local install id, habit files. The caller also drops the file index. */
-export async function forgetMe() {
-  if (db) await Promise.all([db.profiles.deleteMany({ _id: installId }), db.habits.deleteMany({ installId }), db.plays.deleteMany({ installId })]).catch(() => undefined);
+/** Returns a line to say when the cloud copy could not be deleted, else null. */
+export async function forgetMe(): Promise<string | null> {
+  const cloud = db
+    ? await Promise.all([db.profiles.deleteMany({ _id: installId }), db.habits.deleteMany({ installId }), db.plays.deleteMany({ installId })]).then(
+        () => true,
+        () => false,
+      )
+    : !process.env.MONGODB_URI; // no Mongo set up: nothing in the cloud to delete
+  const warn = cloud ? null : "Forgot everything on this PC, but couldn't reach the memory database to delete the copy there. Try again when it's online.";
   for (const f of ['install-id', 'habit-days.json', 'habit-offers.json', 'profile.json', 'facts.json']) rmSync(localFile(f), { force: true });
   profile = null;
   facts = [];
   days = {};
   offered = [];
-  installId = randomUUID();
+  if (!warn) {
+    // The cloud copy is gone (or never existed): start fresh. Otherwise keep the id so "forget me" can still find it later.
+    installId = randomUUID();
+  }
   writeFileSync(localFile('install-id'), installId);
+  return warn;
 }
 
 export const closeMemory = () => client?.close().catch(() => undefined);

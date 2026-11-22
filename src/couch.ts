@@ -380,7 +380,8 @@ function play(it: Line) {
   const el = new Audio(URL.createObjectURL(new Blob([it.bytes as Uint8Array<ArrayBuffer>], { type: 'audio/mpeg' })));
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = 512;
-  audioCtx.createMediaElementSource(el).connect(analyser);
+  const src = audioCtx.createMediaElementSource(el);
+  src.connect(analyser);
   analyser.connect(audioCtx.destination);
   const buf = new Float32Array(analyser.fftSize);
   audioLevel = () => {
@@ -393,6 +394,8 @@ function play(it: Line) {
   const end = () => {
     if (player !== el) return;
     URL.revokeObjectURL(el.src);
+    src.disconnect(); // he talks all day: free each line's audio nodes
+    analyser.disconnect();
     player = null;
     audioLevel = null;
     mouth = 0;
@@ -400,6 +403,7 @@ function play(it: Line) {
   };
   el.addEventListener('ended', end);
   el.addEventListener('error', end);
+  el.addEventListener('pause', end); // paused from outside: move on instead of hanging the line queue
   void el.play().catch(end);
 }
 

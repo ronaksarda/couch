@@ -1,7 +1,7 @@
 // Timers and schedules, persisted in userData/schedules.json. They survive restarts; overdue ones fire at once.
 import { Notification } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalog, checkScheduledStep, type Step, type ToolName } from '../policy';
 import { line } from '../persona';
@@ -10,7 +10,11 @@ import { fmtDate, ids, rt, ToolError, type Tool } from './rt';
 type Entry = { id: string; label: string; at: number; repeat: 'none' | 'daily' | 'weekdays'; step: Step | null };
 let entries: Entry[] = [];
 const file = () => join(rt.userData, 'schedules.json');
-const save = () => writeFileSync(file(), JSON.stringify(entries));
+// Temp file then rename: a crash mid-write never leaves half a JSON file.
+const save = () => {
+  writeFileSync(file() + '.tmp', JSON.stringify(entries));
+  renameSync(file() + '.tmp', file());
+};
 
 function next(e: Entry): number | null {
   if (e.repeat === 'none') return null;
@@ -47,8 +51,10 @@ function tick() {
 export function startSchedules() {
   try {
     entries = JSON.parse(readFileSync(file(), 'utf8')) as Entry[];
-  } catch {
+  } catch (e) {
     entries = [];
+    // Unreadable (not missing): keep it aside instead of overwriting the user's schedules below.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') renameSync(file(), `${file()}.bad-${Date.now()}`);
   }
   // Overdue after a restart: fire immediately, with a note.
   const now = Date.now();

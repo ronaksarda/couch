@@ -288,6 +288,8 @@ function abortReason(s: AbortSignal): BrainError {
 
 /** One model call with the 60 s cap, a "still thinking" callback at 8 s, and the caller's cancel signal. */
 export async function complete(system: string, user: string, opts: { json?: object | 'json'; signal?: AbortSignal; onSlow?: () => void; images?: string[] } = {}): Promise<string> {
+  // A listener added to an already-aborted signal never fires: a cancelled request must not call the model at all.
+  if (opts.signal?.aborted) throw new BrainError('cancelled');
   const ctl = new AbortController();
   const cap = setTimeout(() => ctl.abort(new BrainError('timeout')), TIMEOUT_MS);
   const slow = setTimeout(() => opts.onSlow?.(), 8000);

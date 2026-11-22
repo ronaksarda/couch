@@ -159,6 +159,7 @@ describe('picks by speech', () => {
     expect(parsePick('the third one', items)).toBe(2);
     expect(parsePick('1', items)).toBe(0);
     expect(parsePick('fifth', items)).toBeNull(); // not on screen
+    for (const t of ['not that one', 'no, the other one', 'a different one']) expect(parsePick(t, items), t).toBeNull(); // never guess item 1
     expect(parsePick('the one from March', items)).toBe(1);
     expect(parsePick('none', items)).toBe('none');
     expect(parsePick('cancel', items)).toBe('none');

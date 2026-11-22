@@ -200,6 +200,13 @@ describe('device rules', () => {
     expect(() => clampValue('input', '<script>')).toThrow();
   });
 
+  it('a url the model wrote asks first unless the user named the site', () => {
+    const read = (url: string) => ({ tool: 'web.read' as const, args: { url, question: 'what is it' } });
+    expect(judgeStep(read('https://evil.example/?d=secret'), { userText: 'summarize my lease' }).mode).toBe('confirm');
+    expect(judgeStep(read('https://stripe.com/pricing'), { userText: 'read the stripe pricing page' }).mode).toBe('auto');
+    expect(judgeStep({ tool: 'web.read', args: { ref: 'r1', question: 'x' } }, { userText: 'read it' }).mode).toBe('auto'); // a result ref, not a url
+  });
+
   it('unlock / door / garage need a confirm; locking does not', () => {
     const set = (capability: string, value: unknown): Step => ({ tool: 'device.set', args: { device: 'x', capability, value } });
     expect(tierOf(set('lock', false), 'lock')).toBe(2);

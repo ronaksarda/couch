@@ -1,6 +1,6 @@
 // Device registry: userData/devices.json + scenes.json. Name resolution happens here, in code.
 // The model only ever supplies a spoken query string; hosts and URLs come from this file only.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { CAPABILITIES, type Capability } from '../policy';
@@ -25,7 +25,6 @@ export type DeviceState = Record<string, boolean | number | string>;
 /** Bound to one registry entry. BLE/USB adapters would implement this same shape (out of scope: needs a native module like noble/node-hid). */
 export interface DeviceAdapter {
   id: string;
-  discover?(): Promise<unknown[]>;
   getState(): Promise<DeviceState>;
   invoke(capability: Capability, value: boolean | number | string): Promise<void>;
 }
@@ -92,12 +91,13 @@ export function initRegistry(userData: string) {
     writeJson(join(dir, 'devices.json'), devices);
   } else if (parsed.success) devices = parsed.data;
   else {
-    // A bad hand edit must not wipe the user's file: keep it and run with the valid entries only.
+    // A bad hand edit must not be lost: keep a copy, since the next add/remove writes back the valid entries only.
+    copyFileSync(join(dir, 'devices.json'), join(dir, 'devices.json.bak'));
     devices = (Array.isArray(raw) ? raw : []).flatMap((d) => {
       const e = Entry.safeParse(d);
       return e.success ? [e.data] : [];
     });
-    console.warn('[couch] devices.json has invalid entries; skipped them');
+    console.warn('[couch] devices.json has invalid entries; skipped them (original saved as devices.json.bak)');
   }
   const rawScenes = readJson(join(dir, 'scenes.json'));
   if (rawScenes === undefined) writeJson(join(dir, 'scenes.json'), DEFAULT_SCENES);

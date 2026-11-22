@@ -218,6 +218,8 @@ export const deviceTools: Record<string, Tool<any>> = {
         if (!key) throw new ToolError('Press the button on the Hue bridge, then ask me again.', 'clarify');
         // Each light on the bridge becomes a device. Names from the bridge are data, used only as names.
         const lights = ((await hueRequest({ ...cfg, key }, 'GET', '/clip/v2/resource/light')) as { data?: { id: string; metadata?: { name?: string } }[] }).data ?? [];
+        // Same bridge added again (new IP after a router reboot): replace its lights instead of doubling every one.
+        for (const d of listDevices()) if (d.adapter === 'hue' && d.config.pin === cert.pin) removeDevice(d.id);
         lights.slice(0, 50).forEach((l, i) =>
           addDevice({ ...base, id: `hue-${slug}-${i + 1}`, name: (l.metadata?.name ?? `${a.name} ${i + 1}`).slice(0, 40), kind: 'light', adapter: 'hue', config: { ...cfg, key, rid: l.id }, capabilities: ['power', 'brightness', 'colorTemp', 'color'] }),
         );

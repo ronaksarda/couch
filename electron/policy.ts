@@ -436,6 +436,8 @@ export function judgeStep(step: Step, ctx: { userText: string; deviceKind?: stri
     if (bad) return { mode: 'refuse', reason: `schedule-${bad}` };
   }
   if (step.tool === 'web.find' && judgeSite(String(step.args.site), ctx.userText).needsConfirm) return { mode: 'confirm' };
+  // A url the model wrote (not a result ref) can come from text in a file or page: unknown hosts the user never named ask first.
+  if (typeof step.args.url === 'string' && judgeSite(step.args.url, ctx.userText).needsConfirm) return { mode: 'confirm' };
   // The user's own words asked to look at the screen: that is the consent, no extra sheet.
   if (step.tool === 'screen.look' && asksForScreen(ctx.userText)) return { mode: 'auto' };
   return { mode: tier === 2 ? 'confirm' : 'auto' };
@@ -560,6 +562,7 @@ export function parsePick(text: string, items: { detail?: string }[]): number | 
     return hit >= 0 ? hit : null;
   }
   const words = t.split(/\s+/);
+  if (/\b(not|other|another|different|else)\b/.test(t)) return null; // "not that one", "the other one": ask again, never guess item 1
   if (words.length <= 5) {
     for (const w of words) {
       const i = ORDINALS[w];

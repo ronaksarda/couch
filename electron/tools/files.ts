@@ -286,7 +286,13 @@ export const fileTools: Record<string, Tool<any>> = {
       if (u.kind === 'copy') await unlink(u.to); // removes only the copy Couch made
       else {
         if (await lstat(u.from).catch(() => null)) throw new ToolError('Something else is in its old spot now. Leaving it.', 'refuse');
-        await rename(u.to, u.from);
+        await rename(u.to, u.from).catch(async (e: NodeJS.ErrnoException) => {
+          if (e.code !== 'EXDEV') throw e;
+          // Moved across drives: copy back, verify size, then remove, same as the move itself.
+          await copyFile(u.to, u.from, constants.COPYFILE_EXCL);
+          if ((await stat(u.from)).size !== u.size) throw (await unlink(u.from).catch(() => undefined), new Error('size-mismatch'));
+          await unlink(u.to);
+        });
       }
       await writeUndo(log);
       return { say: 'Undone. Like it never happened.' };

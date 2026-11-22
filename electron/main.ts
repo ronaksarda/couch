@@ -351,12 +351,12 @@ async function doForgetMe() {
     detail: 'Your files are not touched. Couch rebuilds the index next time.',
   });
   if (response !== 0) return;
-  await forgetMe();
+  const warn = await forgetMe();
   await resetIndex();
   indexing = false;
   saveAndApply({ shortcuts: [] });
   startFiles();
-  say("Forgot you. Who are you again?");
+  say(warn ?? 'Forgot you. Who are you again?');
 }
 
 async function addFolder() {

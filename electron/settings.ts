@@ -14,7 +14,8 @@ const Schema = z.object({
   // Default allowed roots; onboarding (later build) asks first. Network/removable drives are never added.
   roots: z.array(z.string()).default(() => (['documents', 'downloads', 'desktop'] as const).map((n) => app.getPath(n))),
   // GEMMA_PROVIDER in .env is the user's own choice of default; the tray can change it later.
-  brain: z.enum(['ollama', 'gemini']).default(() => (process.env.GEMMA_PROVIDER === 'gemini' ? 'gemini' : 'ollama')),
+  // No GEMMA_PROVIDER but a Gemini key: the user clearly means the cloud brain.
+  brain: z.enum(['ollama', 'gemini']).default(() => ((process.env.GEMMA_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : 'ollama')) === 'gemini' ? 'gemini' : 'ollama')),
   simHome: z.boolean().default(true),
   devicesPanel: z.boolean().default(true),
   onboarded: z.boolean().default(false),
