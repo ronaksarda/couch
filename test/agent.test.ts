@@ -1,4 +1,5 @@
 // The agent loop on a fake chat app: the "brain" is a script, the hands change a pretend window.
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -423,6 +424,8 @@ describe('code.write', () => {
 describe('runCommand', () => {
   it.runIf(process.platform === 'win32')('runs as the user, keeps the keys out, and stops on cancel', async () => {
     const { runCommand } = await import('../electron/tools/shell');
+    // GitHub's test PC runs everything as administrator ("net session" works only then). There he has to refuse.
+    if (spawnSync('net', ['session']).status === 0) return expect(await runCommand('6*7', new AbortController().signal)).toEqual({ code: 77, out: 'refused: running as administrator' });
     process.env.GEMINI_API_KEY ||= 'test-value';
     const live = new AbortController();
     const stop = new AbortController();
