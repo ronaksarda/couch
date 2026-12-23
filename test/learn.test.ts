@@ -66,3 +66,14 @@ it('survives a damaged file, shows what it knows, and forgets on request', () =>
   expect(existsSync(file)).toBe(false);
   expect(recall('open my inbox').recipe).toEqual([]);
 });
+
+it('the text of a message never lands in the file', () => {
+  for (const [said, kept] of [
+    ["Text Mom on WhatsApp that I'll be late", 'text mom on whatsapp'],
+    ['hey couch, text Sam the door code is 4417', 'text sam'],
+    ['Mail Priya that the slides are late', 'mail priya'],
+    ['send a message to Roy I quit', 'send a message to roy'],
+    ['open calculator and work out 12 times 34', 'open calculator and work out 12 times 34'],
+  ])
+    expect(goalKey(said)).toBe(kept);
+});
