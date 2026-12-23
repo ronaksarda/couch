@@ -200,11 +200,11 @@ describe('mid-task questions, stop and corrections', () => {
     const goals: string[] = [];
     let finish = () => undefined as void;
     (tools as Record<string, unknown>)['agent.do'] = { run: (a: { goal: string }, ctx: { signal: AbortSignal }) => new Promise((res, rej) => (goals.push(a.goal), (finish = () => res({ say: 'ok' })), ctx.signal.addEventListener('abort', () => rej(new Error('aborted'))))) };
-    void wf.request('message Sam Lee that lunch is on');
+    void wf.request('message Ana Lee that lunch is on');
     await tick();
     void wf.request('text Priya the notes');
     await tick();
-    expect(goals).toEqual(['message Sam Lee that lunch is on']);
+    expect(goals).toEqual(['message Ana Lee that lunch is on']);
     finish();
     await new Promise((r) => setTimeout(r, 700));
     expect(goals.at(-1)).toBe('text Priya the notes');

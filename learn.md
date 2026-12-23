@@ -106,7 +106,7 @@ TypeScript works out by itself that `age` is a number. You write the type only w
 const text: string = 'hello';
 const amount: number = 3.5;
 const muted: boolean = true;            // true or false
-const names: string[] = ['Sam', 'Ana']; // a list
+const names: string[] = ['Mom', 'Dad']; // a list
 const nothing = null;                   // on purpose empty
 let later: string | undefined;          // a string, or not there yet
 ```
@@ -117,8 +117,8 @@ let later: string | undefined;          // a string, or not there yet
 
 ```ts
 type Person = { name: string; mail?: string };   // ? = may be missing
-const sam: Person = { name: 'Sam' };
-console.log(sam.name);       // the dot reaches inside
+const mom: Person = { name: 'Mom' };
+console.log(mom.name);       // the dot reaches inside
 ```
 
 Real one: `type Person` in [electron/people.ts](electron/people.ts).
@@ -410,7 +410,7 @@ Do not try to learn everything first. Learn the thing you need today.
 | **Compile** | Translate code into another form, here TypeScript to JavaScript |
 | **Dependency** | Code by others that this project needs |
 | **IPC** | Messages between the processes of an Electron app |
-| **JSON** | A text format for data: `{ "name": "Sam" }` |
+| **JSON** | A text format for data: `{ "name": "Mom" }` |
 | **LLM / model** | The AI that reads and writes text, such as Gemini |
 | **Main / renderer** | The two kinds of Electron process: boss and page |
 | **Open source** | Everyone may read, use and change the code |

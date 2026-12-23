@@ -258,7 +258,7 @@ export const HELP = `Just say it. Some examples:
 - "Play lo-fi. Volume 30."
 - "Every weekday at 9, open my calendar."
 - "Where do I change my wallpaper? Show me."
-- "No, I meant the other Sam."
+- "No, I meant the other Ana."
 
 I work behind your windows, so keep using your PC.
 Say "stop" or press Ctrl+Alt+X to stop me.`;

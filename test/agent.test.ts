@@ -14,7 +14,7 @@ const { applyEdits, CodeFiles, parseCode, newFolder, slug } = await import('../e
 const el = (id: number, type: string, name: string, more: Partial<SceneEl> = {}): SceneEl => ({ id, type, name, enabled: true, ...more });
 
 function chat(script: (Act | string)[], opts: { app?: string; yes?: boolean; full?: boolean; still?: boolean; hints?: Partial<AgentDeps['hints']>; onConfirm?: (s: Scene) => void } = {}) {
-  const scene: Scene = { hwnd: 1, app: opts.app ?? 'Chat', title: 'Chat', windows: [], els: [el(1, 'Edit', 'Search people'), el(2, 'ListItem', 'Sam'), el(3, 'Edit', 'Message'), el(4, 'Button', 'Send'), el(5, 'Edit', 'Password', { password: true }), el(6, 'Button', 'Pay now')] };
+  const scene: Scene = { hwnd: 1, app: opts.app ?? 'Chat', title: 'Chat', windows: [], els: [el(1, 'Edit', 'Search people'), el(2, 'ListItem', 'Mom'), el(3, 'Edit', 'Message'), el(4, 'Button', 'Send'), el(5, 'Edit', 'Password', { password: true }), el(6, 'Button', 'Pay now')] };
   const did: string[] = [];
   const handed: string[] = [];
   const asked: string[] = [];
@@ -42,7 +42,7 @@ function chat(script: (Act | string)[], opts: { app?: string; yes?: boolean; ful
     wait: async () => undefined,
   };
   const abort = new AbortController();
-  const run = runAgent('message Sam', {
+  const run = runAgent('message Mom', {
     hands,
     decide: async (_sys, user) => {
       prompts.push(user);
@@ -64,7 +64,7 @@ function chat(script: (Act | string)[], opts: { app?: string; yes?: boolean; ful
 }
 
 const toSend: Act[] = [
-  { do: 'type', id: 1, text: 'Sam', clear: false },
+  { do: 'type', id: 1, text: 'Mom', clear: false },
   { do: 'click', id: 2, button: 'left' },
   { do: 'type', id: 3, text: 'on my way', clear: false },
   { do: 'key', keys: 'Enter' },
@@ -72,15 +72,15 @@ const toSend: Act[] = [
 
 describe('agent loop', () => {
   it('messages someone: only the send asks, and the sheet shows the text', async () => {
-    const t = chat([...toSend, { do: 'done', say: 'Sent it to Sam.' }]);
-    expect(await t.run).toMatchObject({ ok: true, say: 'Sent it to Sam.' });
-    expect(t.did).toEqual(['type Sam', 'click Sam', 'type on my way', 'key Enter']);
+    const t = chat([...toSend, { do: 'done', say: 'Sent it to Mom.' }]);
+    expect(await t.run).toMatchObject({ ok: true, say: 'Sent it to Mom.' });
+    expect(t.did).toEqual(['type Mom', 'click Mom', 'type on my way', 'key Enter']);
     expect(t.asked).toEqual(['Press Enter, which may send this: "on my way"']);
   });
 
   it('keeps typed text out of the recipe', async () => {
     const out = await chat([...toSend]).run;
-    expect(out.trail).toEqual(['type in "Search people"', 'click "Sam"', 'type in "Message"', 'press Enter']);
+    expect(out.trail).toEqual(['type in "Search people"', 'click "Mom"', 'type in "Message"', 'press Enter']);
   });
 
   it('No means nothing is sent, and it is not counted as a mistake', async () => {
@@ -125,7 +125,7 @@ describe('agent loop', () => {
     // Nothing changed after a click: once more with the window in front, and that is it.
     const again = chat([click, click, click, { do: 'done', say: 'ok' }]);
     await again.run;
-    expect(again.did).toEqual(['click Sam', 'click Sam (front)']);
+    expect(again.did).toEqual(['click Mom', 'click Mom (front)']);
   });
 
   it('does a list of actions in one go, but looks before he says done', async () => {
@@ -138,7 +138,7 @@ describe('agent loop', () => {
   it('drops the rest of a list when the window became something else, and asks again before a question to the user', async () => {
     const moved = chat([JSON.stringify([{ do: 'click', id: 2 }, { do: 'click', id: 4 }]), { do: 'done', say: 'ok' }], { full: true, still: false });
     await moved.run;
-    expect(moved.did).toEqual(['click Sam']);
+    expect(moved.did).toEqual(['click Mom']);
     const ask = chat([JSON.stringify(toSend.slice(2)), { do: 'key', keys: 'Enter' }, { do: 'done', say: 'ok' }]);
     await ask.run;
     expect(ask.asked).toEqual(['Press Enter, which may send this: "on my way"']);
@@ -169,7 +169,7 @@ describe('agent loop', () => {
   it('never types blind after opening a chat in the same list', async () => {
     const t = chat([JSON.stringify(toSend), { do: 'done', say: 'ok' }], { full: true });
     await t.run;
-    expect(t.did).toEqual(['type Sam', 'click Sam']);
+    expect(t.did).toEqual(['type Mom', 'click Mom']);
   });
 
   it('notices when he goes round in circles', async () => {
@@ -354,12 +354,12 @@ describe('things he cannot do alone', () => {
 
 it('a plan that mixes commands or clicks with other steps becomes one agent task', () => {
   const st = (tool: string, args = {}) => ({ tool, args }) as never;
-  expect(toAgent([st('app.launch'), st('agent.do')], 'text Sam hi')).toEqual([{ tool: 'agent.do', args: { goal: 'text Sam hi' } }]);
+  expect(toAgent([st('app.launch'), st('agent.do')], 'text Mom hi')).toEqual([{ tool: 'agent.do', args: { goal: 'text Mom hi' } }]);
   expect(toAgent([st('shell.run')], 'x')).toEqual([st('shell.run')]);
   // Opening the app is not the whole job when more was asked.
   expect(toAgent([st('app.launch')], 'open calculator and work out 12 times 34')[0].tool).toBe('agent.do');
   expect(toAgent([st('app.launch')], 'open calculator')[0].tool).toBe('app.launch');
-  expect(appJob('Hey couch, open WhatsApp and text Sam hi')).toBe('WhatsApp');
+  expect(appJob('Hey couch, open WhatsApp and text Mom hi')).toBe('WhatsApp');
   expect(appJob('open Spotify and play lofi')).toBeNull(); // music has its own tool
   expect(appJob('open calculator')).toBeNull();
   expect(toAgent([st('app.launch'), st('app.launch')], 'open Word and Excel').length).toBe(2);

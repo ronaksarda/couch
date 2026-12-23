@@ -100,7 +100,7 @@ Answer with JSON only: one action, or a list of up to 5 actions when you are sur
 {"do":"user","say":"Type your password, then tap Yes"}  the user does this part themself: passwords, card numbers, login codes, "are you human" checks. Then you carry on.
 {"do":"see","target":"blue Send arrow"}  only when the thing you need is not in the list
 {"do":"point","id":9,"say":"Click here to change it"}  shows the user where something is and finishes. Use it when they ask where or how.
-{"do":"done","say":"Sent it to Sam."}  only when the elements show it worked. Add "show":true when the user wants to look at the result, for example search results, a page or a document.
+{"do":"done","say":"Sent it to Mom."}  only when the elements show it worked. Add "show":true when the user wants to look at the result, for example search results, a page or a document.
 {"do":"stuck","say":"why"}  when it cannot be done
 Rules:
 - For websites use open. Focus a browser window only when the user talks about a page they have open.
