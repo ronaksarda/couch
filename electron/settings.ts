@@ -10,6 +10,7 @@ const Schema = z.object({
   muted: z.boolean().default(false), // he still listens and works, only without sound
   pauseListening: z.boolean().default(false),
   wakeWord: z.boolean().default(false), // listens for "hey couch" on this PC, all the time: only when the user turns it on
+  watch: z.boolean().default(true), // only matters once a watch was connected
   reducedMotion: z.boolean().default(false),
   homeCorner: z
     .object({ corner: z.enum(['tl', 'tr', 'bl', 'br']), displayId: z.number().optional(), at: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional() })

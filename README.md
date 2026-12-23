@@ -65,10 +65,12 @@ Things you can try:
 ## Try it
 
 1. Download `Stick-Setup.exe` from [Releases](https://github.com/ronaksarda/stickman/releases) and open it. Windows warns you: click **More info**, then **Run anyway**.
-2. Give him an AI. The easiest way is a free [Gemini key](https://aistudio.google.com/apikey). Paste it when he asks.
+2. Give him an AI. The easiest way is a free [Gemini key](https://aistudio.google.com/apikey). He opens a window for it the first time.
 3. Click the speech balloon next to him and type what you want.
 
-**Want more?** These are optional, and all have a free plan:
+**Where do the keys go?** Right-click his icon near the clock, then **AI keys and setup...**. Every key has a link to get one. Paste it and press **Save keys**. They stay on your PC. Everyone uses their own keys.
+
+**Want more?** These keys are optional, and all have a free plan:
 
 | Add a key from | And you get |
 | --- | --- |

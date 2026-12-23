@@ -5,6 +5,7 @@ import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ipClass } from './policy';
@@ -42,15 +43,22 @@ const Confirm = z.object({ id: z.string().uuid(), yes: z.boolean() });
 /** Only the laptop itself and the home network. */
 export const lanOnly = (ip: string | undefined) => !!ip && (ipClass(ip) === 'loopback' || ipClass(ip) === 'private');
 
-export type WatchEvent = { type: 'notify' | 'context'; text?: string; mode?: 'default' | 'code' | 'browser' };
+export type WatchEvent = { type: 'context'; mode?: 'default' | 'code' | 'browser' };
 const sseClients = new Set<ServerResponse>();
 
-/** Push a live notification or app context to any connected watch (no-op if none connected). */
+/** Push the app context (which quick buttons fit) to any connected watch (no-op if none connected). */
 export function pushWatchEvent(ev: WatchEvent): void {
   const payload = `data: ${JSON.stringify(ev)}\n\n`;
   for (const res of sseClients) {
     try { res.write(payload); } catch { sseClients.delete(res); }
   }
+}
+
+/** The address the watch has to open: this PC on the Wi-Fi, not a virtual network. */
+export function lanAddress(nets = networkInterfaces()): string | null {
+  const all = Object.entries(nets).flatMap(([name, list]) => (list ?? []).filter((a) => a.family === 'IPv4' && !a.internal && ipClass(a.address) === 'private').map((a) => ({ name, ip: a.address })));
+  const real = all.filter((a) => !/vEthernet|WSL|Virtual|VMware|Tailscale|VPN|Hyper-V/i.test(a.name));
+  return (real.find((a) => /wi-?fi|wlan/i.test(a.name)) ?? real[0] ?? all[0])?.ip ?? null;
 }
 
 /** Constant-time compare. Hashing first makes both sides the same length, so the length does not leak either. */
@@ -174,10 +182,10 @@ function handler(d: WatchDeps): RequestListener {
           work = d.confirm(p.data.id, p.data.yes);
         }
       }
-      const late = new Promise<WatchReply>((r) => setTimeout(() => r({ reply: ['Still working, check the PC.'] }), TIMEOUT_MS).unref());
+      const late = new Promise<WatchReply>((r) => setTimeout(() => r({ reply: ['Still working on it.'] }), TIMEOUT_MS).unref());
       const out = await Promise.race([work, late]);
       if (out.confirm) confirmId = out.confirm.id;
-      if (!out.reply.length) out.reply = [path === '/confirm' ? 'Expired, say it again.' : 'Done. Check the PC.'];
+      if (!out.reply.length && !out.confirm) out.reply = [path === '/confirm' ? 'Expired, say it again.' : 'Done. Check the PC.'];
       send(200, out);
     } catch (e) {
       console.error('[couch] watch error:', e instanceof Error ? e.name : 'unknown');
