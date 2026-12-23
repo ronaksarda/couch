@@ -7,8 +7,8 @@ Bug reports, fixes and new tools are welcome. New to code? Start with [learn.md]
 You need Windows 10 or 11 and Node.js 22 or newer.
 
 ```bash
-git clone https://github.com/ronaksarda/couch
-cd couch
+git clone https://github.com/ronaksarda/stickman
+cd stickman
 npm ci
 npm start
 ```

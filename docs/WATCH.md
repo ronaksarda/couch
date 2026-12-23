@@ -1,16 +1,33 @@
-# Watch remote
+# Use him from a Samsung watch
 
-Talk to him from a smartwatch (built for a Galaxy Watch 7). The watch opens a small page from Stick over your home Wi-Fi and you dictate with the watch keyboard's mic. The text goes through the same brain and the same safety rules as typed text. Design and edge cases: [WATCH_PLAN.md](../WATCH_PLAN.md).
+Made for a Galaxy Watch 7. You don't install anything on the watch. It opens a small page that comes from your PC.
 
-1. Add a secret token of 16 or more characters to `.env`, then restart Stick:
+## Set it up once
+
+1. On the PC, make up a secret of 16 or more letters and numbers. Put it in the `.env` file, then restart Stick:
    ```
-   COUCH_WATCH_TOKEN=pick-a-long-random-string
+   COUCH_WATCH_TOKEN=your-long-secret-here
    ```
-2. When Windows Firewall asks, allow Stick on **Private networks only**. Your Wi-Fi must be set to Private in Windows.
-3. Find the laptop's IP address (`ipconfig`, the IPv4 address of your Wi-Fi adapter).
-4. On the watch, open Samsung Internet and go to `http://<laptop-ip>:8787`. Stick shows a 4-digit code on the PC. Type it on the watch once; the page remembers it. Bookmark the page.
-5. Tap the text box, tap the keyboard's mic, say "open youtube", "volume up" or "lock the PC", then send.
+   If you used the installer, the file is `%APPDATA%\couch\.env`.
+2. Windows asks if Stick may use the network. Allow it. If you say no, the watch can't reach the PC.
+3. Find the address of your PC: open a command window, type `ipconfig`, and look for **IPv4 Address**. It looks like `192.168.1.20`.
+4. On the watch, open **Samsung Internet** and go to `http://` + that address + `:8787`, for example `http://192.168.1.20:8787`.
+5. The PC shows a code of 4 digits. Type it on the watch. The watch remembers it. Bookmark the page.
 
-Optional, for the page's own **Talk** button: open `https://<laptop-ip>:8788` instead. Stick made its own certificate, so the browser warns once (tap Advanced, then proceed; some watch browsers don't allow this). The Talk button uses the same speech-to-text as he does (ElevenLabs), and only when "Use voice" is on.
+## Use it
 
-The watch and the laptop must be on the same Wi-Fi. Campus and office Wi-Fi often block device-to-device traffic: use your home router or a phone hotspot. Port 8787 is plain HTTP, so use it only on a network you trust. Anything that changes data still asks Yes or No on the watch, and he refuses to quit from the watch.
+Tap the text box, tap the microphone on the watch keyboard, say "open YouTube" or "lock the PC", and send. The small buttons do common things with one tap. When he needs your OK, the watch shows Yes and No.
+
+## If it does not connect
+
+- The watch and the PC must be on the same Wi-Fi. Not Bluetooth, not mobile data.
+- Stick must be running, and the PC must be awake.
+- The address of your PC can change after a router restart. Look it up again.
+- School and office Wi-Fi often block this. Use your home Wi-Fi or a phone hotspot.
+- "PC busy" means he is still working, or you tapped more than 30 times in a minute.
+
+## Good to know
+
+- Full control does not count for the watch. He always asks there.
+- The page is not encrypted. Use it only on a Wi-Fi you trust.
+- The big **Talk** button works only on `https://` + the address + `:8788`. The browser warns you once, because Stick made the certificate himself. Some watches refuse it. The microphone on the keyboard works either way.

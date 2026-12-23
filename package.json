@@ -5,10 +5,10 @@
   "main": "dist/electron/main.js",
   "license": "MIT",
   "author": "Couch contributors",
-  "homepage": "https://ronaksarda.github.io/couch/",
+  "homepage": "https://ronaksarda.github.io/stickman/",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ronaksarda/couch.git"
+    "url": "https://github.com/ronaksarda/stickman.git"
   },
   "type": "commonjs",
   "scripts": {

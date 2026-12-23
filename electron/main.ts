@@ -46,7 +46,7 @@ const HOTKEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+`', 'Control+A
 const STOP_KEY = 'Control+Alt+X';
 const SLEEP_MS = 5 * 60_000;
 // The public download page.
-const SITE_URL = process.env.COUCH_SITE_URL || 'https://ronaksarda.github.io/couch/';
+const SITE_URL = process.env.COUCH_SITE_URL || 'https://ronaksarda.github.io/stickman/';
 
 let settings: Settings;
 let couch: BrowserWindow;
@@ -1234,7 +1234,7 @@ app.whenReady().then(() => {
   if (process.env.COUCH_DEMO) void runDemo(process.env.COUCH_DEMO);
   // Real devices have no push channel here: refresh the panel every 15 s while it is visible.
   setInterval(() => devices.isVisible() && listDevices().some((d) => d.adapter !== 'sim') && void pushDeviceList(), 15_000).unref();
-  // Watch remote (WATCH_PLAN.md): off unless a token is set. Quit is refused from the watch: it could not reopen him.
+  // Watch remote (docs/WATCH.md): off unless a token is set. Quit is refused from the watch: it could not reopen him.
   const token = process.env.COUCH_WATCH_TOKEN ?? '';
   if (token.length < 16) console.log('[couch] watch remote off: set COUCH_WATCH_TOKEN (16+ characters) to turn it on');
   else {
