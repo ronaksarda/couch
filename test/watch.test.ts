@@ -71,6 +71,19 @@ describe('watch remote', () => {
     expect((await post(b.url, JSON.stringify({ text: 'hi' }))).status).toBe(429);
   });
 
+  it('someone asking for codes all the time cannot block a paired watch, and other web pages are refused', async () => {
+    let codes = 0;
+    const s = await serve({ showPin: () => void codes++ });
+    close = s.close;
+    const ask = (headers = {}) => fetch(`${s.url}/pin`, { method: 'POST', headers }).then((r) => r.status);
+    expect(await ask({ Origin: 'https://evil.example' })).toBe(403);
+    expect(await ask({ Origin: s.url })).toBe(200);
+    for (let i = 0; i < 12; i++) await ask();
+    expect(codes).toBe(10);
+    for (let i = 0; i < 30; i++) expect((await post(s.url, JSON.stringify({ text: 'next tab' }))).status).toBe(200);
+    expect((await post(s.url, JSON.stringify({ text: 'next tab' }))).status).toBe(429);
+  });
+
   it('pairs with a 4-digit code shown on the laptop: single use, then the token', async () => {
     let shown = '';
     const s = await serve({ showPin: (p) => (shown = p) });

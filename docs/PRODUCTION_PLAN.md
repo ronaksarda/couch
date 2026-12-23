@@ -53,10 +53,10 @@ Order: what hurts most comes first. A box is ticked only when it is built and ch
 
 ## Step 4: ready for other people (next, needs decisions)
 
-- [x] Automatic checks on GitHub for every change (`.github/workflows/test.yml`, runs after the next push).
-- [ ] An installer (electron-builder). Without a paid certificate Windows shows a warning to everyone who installs it.
-- [ ] Automatic updates, which need the installer first.
-- [ ] A test on a clean Windows PC, with several monitors and with a screen reader.
+- [x] Automatic checks on GitHub for every change (`.github/workflows/test.yml`).
+- [x] An installer, built and tried out on a clean Windows PC by GitHub (`release.yml`). Without a paid certificate Windows shows a warning to everyone who installs it.
+- [ ] Automatic updates.
+- [ ] A test with several monitors and with a screen reader.
 - [ ] 20 everyday tasks as a fixed test, run before each release. Release when 18 of 20 work. Today nobody knows this number.
 - [ ] Watch remote over HTTPS only. Today it is plain HTTP in the home network.
 

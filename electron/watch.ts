@@ -27,7 +27,8 @@ export interface WatchDeps {
 
 const MAX_BODY = 2048;
 const MAX_AUDIO = 1_000_000; // about a minute of opus; the page stops at 10 s
-const PER_MIN = 10;
+const PER_MIN = 30; // a remote gets tapped a lot: tab, tab, tab
+const PAIR_PER_MIN = 10;
 const TIMEOUT_MS = 45_000;
 const TOO_BIG = new Error('too-big');
 const AUDIO = /^audio\/[\w.+-]+(;\s*codecs=[\w.,-]+)?$/;
@@ -76,18 +77,20 @@ function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
 
 function handler(d: WatchDeps): RequestListener {
   let inFlight = false;
-  let hits: number[] = [];
   let confirmId = ''; // only a confirm this watch was shown can be answered from it
   let pin = '';
   let pinUntil = 0;
   let pinFails = 0;
-  const limited = () => {
-    const now = Date.now();
-    hits = hits.filter((t) => now - t < 60_000);
-    if (hits.length >= PER_MIN) return true;
-    hits.push(now);
-    return false;
+  const limiter = (max: number) => {
+    let hits: number[] = [];
+    return () => {
+      const now = Date.now();
+      hits = hits.filter((t) => now - t < 60_000);
+      return hits.length >= max || !hits.push(now);
+    };
   };
+  const limited = limiter(PER_MIN);
+  const pairLimited = limiter(PAIR_PER_MIN); // its own count: asking for codes needs no token, so it must not block a paired watch
 
   return async (req, res) => {
     const t0 = Date.now();
@@ -98,6 +101,8 @@ function handler(d: WatchDeps): RequestListener {
       console.log(`[couch] watch ${code} in ${Date.now() - t0} ms`); // never the text, the path or the headers
     };
     if (!lanOnly(req.socket.remoteAddress)) return send(403, { error: 'lan-only' });
+    // A web page open in the user's browser may not talk to this server, only its own page.
+    if (req.headers.origin && req.headers.origin.replace(/^https?:\/\//, '') !== req.headers.host) return send(403, { error: 'origin' });
     const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
     const path = parsedUrl.pathname;
     if (req.method === 'GET' && path === '/') return send(200, d.html);
@@ -115,7 +120,7 @@ function handler(d: WatchDeps): RequestListener {
     // Pairing: the laptop shows a code, the watch sends it back and gets the token. No token needed for these two.
     if (path === '/pin' || path === '/pair') {
       if (pinFails >= PIN_TRIES) return send(403, { error: 'pairing-locked' });
-      if (limited()) return send(429, { error: 'rate' });
+      if (pairLimited()) return send(429, { error: 'rate' });
       if (path === '/pin') {
         pin = String(randomInt(0, 10_000)).padStart(4, '0');
         pinUntil = Date.now() + PIN_MS;
