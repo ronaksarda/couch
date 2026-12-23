@@ -12,9 +12,9 @@ const { hideFileNames } = await import('../electron/workflow');
 describe('memory without MongoDB', () => {
   const dir = mkdtempSync(join(tmpdir(), 'couch-mem-'));
 
-  it('runs in memory and says history will not be saved (edges 46-47)', async () => {
+  it('runs on local files without MongoDB, and stays quiet when none is set up (edges 46-47)', async () => {
     delete process.env.MONGODB_URI;
-    expect(await memory.initMemory(dir)).toMatch(/history won't be saved/);
+    expect(await memory.initMemory(dir)).toBeNull();
     expect(memory.getInstallId()).toMatch(/^[0-9a-f-]{36}$/);
     expect(readFileSync(join(dir, 'install-id'), 'utf8')).toBe(memory.getInstallId());
   });
@@ -82,5 +82,27 @@ describe('spoken replies', () => {
     expect(hideFileNames('Finished. Opened Done.docx.', done)).toBe('Finished. Opened that file.');
     expect(hideFileNames('Done. You are welcome.', done)).toBe('Done. You are welcome.');
     expect(hideFileNames('Undone stuff.', done)).toBe('Undone stuff.');
+  });
+});
+
+describe('low-compute memory graph', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'couch-graph-'));
+
+  it('stores nodes/edges locally, bumps weights, recalls relevant subgraph via minisearch, and caps size', async () => {
+    delete process.env.MONGODB_URI;
+    await memory.initMemory(dir);
+    memory.rememberEdge('Mom', 'uses', 'WhatsApp Web', 'person');
+    memory.rememberEdge('Mom', 'uses', 'WhatsApp Web', 'person');
+    memory.rememberEdge('Oordo', 'is', 'wearable AI internship', 'topic');
+    const hits = memory.recallGraph('text Mom', 3);
+    expect(hits.some((h) => /Mom.*WhatsApp Web/i.test(h))).toBe(true);
+    expect(hits.some((h) => /Oordo/i.test(h))).toBe(false);
+
+    // Hard cap keeps graph bounded (<= 250 nodes)
+    for (let i = 0; i < 270; i++) memory.rememberEdge(`node-${i}`, 'rel', `target-${i}`);
+    expect(memory.graphStats().nodes).toBeLessThanOrEqual(250);
+
+    await memory.forgetMe();
+    expect(memory.recallGraph('Mom', 3)).toEqual([]);
   });
 });

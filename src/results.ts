@@ -1,37 +1,95 @@
-import type { CardItem, CouchApi } from '../electron/preload';
+// The chat: comic-book balloons next to the stickman, only there when the user opens it. Closed, just one card shows when
+// something needs the user (a question, a choice, a long answer) and goes away again. Everything around the balloons is glass.
+import type { CardItem, CouchApi, GuyState } from '../electron/preload';
 
 const api = (window as unknown as { couch: CouchApi }).couch;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const cards = $<HTMLOListElement>('cards');
-const sheet = $<HTMLDialogElement>('confirm');
-const undo = $<HTMLButtonElement>('undo');
-let confirmId: string | null = null;
+const log = $<HTMLOListElement>('log');
+const form = $<HTMLFormElement>('ask');
+const input = $<HTMLInputElement>('askText');
+const stop = $<HTMLButtonElement>('stop');
+const KEEP = 40;
 
-function answer(yes: boolean) {
-  if (!confirmId) return; // already answered: only the first tap counts
-  api.send({ c: 'confirm', id: confirmId, yes });
-  confirmId = null;
-  sheet.close();
+type Kind = 'him' | 'you' | 'steps' | 'dots';
+
+/** One balloon at the bottom of the strip. */
+function balloon(kind: Kind, ...content: (Node | string)[]): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = `msg hit ${kind}`;
+  li.append(...content);
+  log.append(li);
+  while (log.childElementCount > KEEP) log.firstElementChild!.remove();
+  if (dots) log.append(dots); // "thinking" always stays last
+  wake();
+  log.scrollTop = log.scrollHeight;
+  return li;
 }
 
-$('yes').addEventListener('click', () => answer(true));
-$('no').addEventListener('click', () => answer(false));
-sheet.addEventListener('cancel', () => answer(false)); // Escape means No
-// Small popup by default; click the summary to open the full cards (with thumbnails), click again to shrink.
-const toggle = $<HTMLButtonElement>('toggle');
-function expand(on: boolean) {
-  document.body.classList.toggle('compact', !on);
-  toggle.setAttribute('aria-expanded', String(on));
-  api.send({ c: 'expand', on });
-}
-toggle.addEventListener('click', () => expand(document.body.classList.contains('compact')));
-$('close').addEventListener('click', () => api.send({ c: 'closeResults' }));
-const summary = (text: string) => (toggle.textContent = text);
+// ---------- quiet mode: after a while only the last balloon stays, the older ones come back when the mouse is near ----------
 
-undo.addEventListener('click', () => {
-  api.send({ c: 'undo' });
-});
+let quiet = 0;
+function wake() {
+  document.body.classList.remove('quiet');
+  clearTimeout(quiet);
+  quiet = window.setTimeout(() => document.body.classList.add('quiet'), 25_000);
+}
+
+// ---------- the one card that shows while the chat is closed ----------
+
+let chatOpen = false;
+let card: HTMLLIElement | null = null;
+let cardTimer = 0;
+
+/** readMs = goes away by itself after that. 0 = stays until it is answered or closed. */
+function present(li: HTMLLIElement, readMs: number) {
+  card?.classList.remove('card');
+  card = li;
+  li.classList.add('card');
+  const x = button('✕', dismiss, 'close');
+  x.setAttribute('aria-label', 'Close');
+  li.append(x);
+  clearTimeout(cardTimer);
+  if (!readMs) return;
+  const later = () => (cardTimer = window.setTimeout(() => (li.matches(':hover') ? later() : dismiss()), readMs));
+  later();
+}
+
+function dismiss() {
+  clearTimeout(cardTimer);
+  if (asking) return answer(false); // closing the question is a no, and closes the card
+  card?.classList.remove('card');
+  card?.querySelector('.close')?.remove();
+  card = null;
+  api.send({ c: 'cardGone' });
+}
+
+// ---------- his steps: one caption box per task, a line per step, a tick when the next one starts ----------
+
+let steps: HTMLUListElement | null = null;
+function step(text: string) {
+  if (!steps) balloon('steps', (steps = document.createElement('ul')));
+  steps!.lastElementChild?.classList.remove('now');
+  const li = document.createElement('li');
+  li.className = 'now';
+  li.textContent = text;
+  steps!.append(li);
+  wake();
+  log.scrollTop = log.scrollHeight;
+}
+function endSteps() {
+  steps?.lastElementChild?.classList.remove('now');
+  steps = null;
+}
+
+let dots: HTMLLIElement | null = null;
+function thinking(on: boolean) {
+  if (on === !!dots) return;
+  if (!on) return void (dots?.remove(), (dots = null));
+  const li = balloon('dots', ...[0, 1, 2].map(() => document.createElement('i')));
+  li.setAttribute('aria-label', 'Thinking');
+  dots = li;
+}
 
 function button(label: string, onClick: () => void, cls = '') {
   const b = document.createElement('button');
@@ -42,10 +100,13 @@ function button(label: string, onClick: () => void, cls = '') {
   return b;
 }
 
-/** The header already shows the title. Body: paragraphs, and "- " / "1. " lines as real lists. Text only, never innerHTML. */
-function textCard(_title: string, body: string) {
-  const li = document.createElement('li');
+/** Paragraphs, and "- " / "1. " lines as real lists. Text only, never innerHTML. */
+function answerBody(title: string, body: string) {
+  const li = document.createElement('div');
   li.className = 'answer';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  li.append(h);
   let list: HTMLUListElement | HTMLOListElement | null = null;
   for (const raw of body.split('\n')) {
     const line = raw.trim();
@@ -71,7 +132,7 @@ function textCard(_title: string, body: string) {
 
 /** A result set. While picking, each card has a Pick button and the set ends with "None of these". */
 function resultSet(items: CardItem[], picking: boolean) {
-  const li = document.createElement('li');
+  const li = document.createElement('div');
   li.className = picking ? 'set' : 'set done';
   const ol = document.createElement('ol');
   const pick = (i: number) => {
@@ -81,12 +142,12 @@ function resultSet(items: CardItem[], picking: boolean) {
     // Only the choice stays: the other options go away.
     const note = document.createElement('p');
     note.className = 'picked';
-    note.textContent = i < 0 ? 'None of these. Fine, forget it.' : 'You picked this one.';
+    note.textContent = i < 0 ? 'None of these.' : 'You picked this one.';
+    dismiss();
     const keep = i < 0 ? [] : [ol.children[i]];
     ol.replaceChildren(...keep);
     li.querySelector(':scope > button')?.remove();
     li.prepend(note);
-    summary(i < 0 ? 'Nothing picked' : `Picked: ${items[i].title}`);
   };
   items.forEach((it, i) => {
     const row = document.createElement('li');
@@ -131,38 +192,139 @@ function resultSet(items: CardItem[], picking: boolean) {
   return li;
 }
 
-/** Each new answer replaces the old ones: the popup shows what you just asked about, nothing older. */
-function add(li: HTMLLIElement) {
-  cards.replaceChildren(li);
-  $('empty').hidden = true;
+// ---------- the Yes/No question ----------
+
+let asking: { id: string; li: HTMLLIElement } | null = null;
+
+function answer(yes: boolean) {
+  if (!asking) return; // already answered: only the first tap counts
+  api.send({ c: 'confirm', id: asking.id, yes });
+  closeAsk(yes ? 'You said yes.' : 'You said no.');
 }
 
-api.on((ev) => {
-  if (ev.t === 'card') {
-    add(textCard(ev.title, ev.body));
-    summary(ev.title);
-    expand(true); // an answer to read opens itself
+function closeAsk(note = 'Not answered.') {
+  if (!asking) return;
+  const p = document.createElement('p');
+  p.className = 'muted';
+  p.textContent = note;
+  asking.li.classList.remove('open');
+  asking.li.removeAttribute('id');
+  asking.li.querySelector('.choice')!.replaceWith(p);
+  asking.li.querySelector('.shot')?.remove();
+  asking = null;
+  dismiss();
+}
+
+function ask(ev: { id: string; action: string; source: string; dest: string; size: string; image?: string }) {
+  closeAsk();
+  const h = document.createElement('h2');
+  h.textContent = ev.action;
+  const facts = [ev.source !== '-' && ev.source, ev.dest !== '-' && `to ${ev.dest}`, ev.size !== '-' && ev.size].filter((x): x is string => !!x);
+  const where = document.createElement('p');
+  where.textContent = facts.join('\n');
+  const parts: Node[] = [h, where];
+  if (ev.image?.startsWith('data:image/')) {
+    const img = document.createElement('img');
+    img.className = 'shot';
+    img.src = ev.image;
+    img.alt = 'Your screen right now';
+    parts.push(img);
   }
-  else if (ev.t === 'cards') {
-    add(resultSet(ev.items, ev.picking));
-    summary(ev.items.length ? `${ev.picking ? 'Pick one: ' : ''}${ev.items.length} result${ev.items.length === 1 ? '' : 's'} · tap to see` : 'Nothing found');
-    if (ev.items.length) expand(true); // results open themselves: a collapsed "tap to see" looked like he gave up
-    if (ev.picking) cards.querySelector<HTMLButtonElement>('.set .yes')?.focus();
-  } else if (ev.t === 'undo') undo.hidden = !ev.on;
-  else if (ev.t === 'closeConfirm') {
-    confirmId = null;
-    if (sheet.open) sheet.close();
-  } else if (ev.t === 'confirm') {
-    confirmId = ev.id;
-    $('cAction').textContent = ev.action;
-    $('cSource').textContent = ev.source;
-    $('cDest').textContent = ev.dest;
-    $('cSize').textContent = ev.size;
-    const img = $<HTMLImageElement>('cImage');
-    img.hidden = !ev.image?.startsWith('data:image/');
-    img.src = img.hidden ? '' : ev.image!;
-    expand(true);
-    if (!sheet.open) sheet.showModal();
-    $('no').focus(); // a stray Enter must never approve: Yes is a deliberate click
+  const row = document.createElement('div');
+  row.className = 'choice';
+  const no = button('No', () => answer(false));
+  row.append(button('Yes', () => answer(true), 'yes'), no);
+  const li = balloon('him', ...parts, row);
+  li.id = 'confirm';
+  li.classList.add('open');
+  li.setAttribute('role', 'alertdialog');
+  li.setAttribute('aria-label', ev.action);
+  asking = { id: ev.id, li };
+  present(li, 0);
+  no.focus(); // a stray Enter must never approve: Yes is a deliberate click
+}
+window.addEventListener('keydown', (e) => e.key === 'Escape' && (card ? dismiss() : input.blur()));
+
+// ---------- typing and talking ----------
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  input.value = '';
+  if (text) api.send({ c: 'text', text });
+});
+stop.addEventListener('click', () => api.send({ c: 'stop' }));
+
+// ---------- glass: only the solid parts take the mouse ----------
+
+let hit = false;
+let working = false; // he is using the mouse himself: only Stop and the open question may catch a click
+function mouseAt(x: number, y: number) {
+  const el = x < 0 ? null : document.elementFromPoint(x, y);
+  const over = !!el?.closest(working ? '#stop, #confirm' : '.hit');
+  if (over && !working) wake();
+  if (over === hit) return;
+  hit = over;
+  api.send({ c: 'hit', over });
+}
+
+let undo: HTMLButtonElement | null = null;
+const BUSY: GuyState[] = ['thinking'];
+
+api.on((ev) => {
+  switch (ev.t) {
+    case 'you':
+      endSteps();
+      return void balloon('you', ev.text);
+    case 'say':
+      endSteps();
+      thinking(false);
+      return void balloon('him', ev.text);
+    case 'status':
+      thinking(false);
+      return step(ev.text);
+    case 'state':
+      return thinking(BUSY.includes(ev.state));
+    case 'card':
+      return present(balloon('him', answerBody(ev.title, ev.body)), Math.min(60_000, 10_000 + ev.body.length * 60));
+    case 'cards': {
+      if (!ev.items.length) return;
+      const li = balloon('him', resultSet(ev.items, ev.picking));
+      present(li, ev.picking ? 0 : 20_000);
+      if (ev.picking) li.querySelector<HTMLButtonElement>('.yes')?.focus();
+      return;
+    }
+    case 'undo':
+      undo?.closest('li')?.remove();
+      undo = null;
+      if (ev.on) balloon('him', (undo = button('Undo last file change', () => api.send({ c: 'undo' }))));
+      return;
+    case 'confirm':
+      thinking(false);
+      return ask(ev);
+    case 'closeConfirm':
+      return closeAsk();
+    case 'listen':
+      input.placeholder = ev.on ? 'Listening...' : 'Tell me what to do';
+      return;
+    case 'talk':
+      chatOpen = ev.open;
+      document.body.classList.toggle('peek', !chatOpen);
+      return;
+    case 'openInput':
+      wake();
+      return input.focus();
+    case 'mouse':
+      return mouseAt(ev.x, ev.y);
+    case 'working':
+      working = ev.on;
+      stop.hidden = !ev.on;
+      if (hit) (hit = false), api.send({ c: 'hit', over: false });
+      return;
+    case 'dock':
+      document.body.classList.toggle('right', ev.side === 'right');
+      document.body.classList.toggle('no-tail', !ev.tail);
+      return;
   }
 });
+api.send({ c: 'talkReady' });

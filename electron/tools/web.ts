@@ -11,7 +11,7 @@ import { answer, rank } from '../gemma';
 import { guardUrl, isSearchBoxSelector, judgeSite, PolicyError, useCap } from '../policy';
 import { chunks } from './extract';
 import { freeName } from './files';
-import { siteSearch, SerpDown, type Organic } from './serp';
+import { siteSearch, SerpDown, webSearch, type Organic } from './serp';
 import { fmtSize, ids, ref, rt, ToolError, type Ctx, type Item, type Tool } from './rt';
 
 const BB = 'https://api.browserbase.com/v1';
@@ -244,6 +244,21 @@ async function probe(u: URL, signal: AbortSignal) {
 export const webTools: Record<string, Tool<any>> = {
   'web.find': {
     run: (a, ctx) => find(a, ctx),
+  },
+  'web.search': {
+    async run(a: { query: string }, ctx) {
+      const r = await webSearch(a.query, ctx.signal).catch((e) => {
+        if (e instanceof SerpDown) return null;
+        throw e;
+      });
+      if (!r?.facts) {
+        // No search key, or its limit is used up: the user's own browser still works.
+        await shell.openExternal(`https://www.google.com/search?q=${encodeURIComponent(a.query)}`);
+        return { say: 'Opened the search in your browser.' };
+      }
+      const items = ids(r.hits.slice(0, 3).map((h) => ({ kind: 'link' as const, title: h.title, detail: new URL(h.link).hostname, snippet: h.snippet, data: { url: h.link } })));
+      return { items, chosen: items[0], say: await answer(`${ctx.userText || a.query}\n(Today is ${new Date().toDateString()}.)`, r.facts, ctx.signal) };
+    },
   },
   'web.read': {
     async run(a: { ref?: string; url?: string; question: string }, ctx) {

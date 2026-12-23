@@ -102,7 +102,7 @@ export function winAttrsOf(paths: string[]): Promise<Map<string, number>> {
         const i = l.indexOf('|');
         if (i > 0) out.set(l.slice(i + 1).toLowerCase(), Number(l.slice(0, i)));
       }
-      if (err) out.set(UNKNOWN, ATTR.OFFLINE);
+      if (err) out.set(UNKNOWN, ATTR.OFFLINE | ATTR.HIDDEN); // unknown: fail closed, never read or move it
       resolve(out);
     });
     child.stdin?.end(paths.join('\n'), 'utf8');
@@ -111,7 +111,7 @@ export function winAttrsOf(paths: string[]): Promise<Map<string, number>> {
 
 /** Attributes of one file (0 when none are flagged). */
 export async function fileAttrs(path: string): Promise<number> {
-  return (await winAttrsOf([path])).get(path.toLowerCase()) ?? 0;
+  return attrOf(await winAttrsOf([path]), path);
 }
 
 /** Map key set when PowerShell failed: every file's attributes are unknown, so treat them as cloud-only. */

@@ -3,7 +3,7 @@
 import { adapterFor, huePair, hueRequest, NotSetUp, readBridgeCert, shellyGen } from '../devices/adapters';
 import { discover, type Found } from '../devices/discover';
 import { addDevice, DeviceOffline, getScene, listDevices, removeDevice, resolveDevice, type DeviceEntry, type DeviceState } from '../devices/registry';
-import { clampValue, guardLanHost, tierOf, type Capability } from '../policy';
+import { clampValue, guardLanHost, RISKY_KINDS, tierOf, type Capability } from '../policy';
 import { targetVisible, type Target } from '../drive';
 import { ids, ref, rt, ToolError, type Ctx, type Item, type Outcome, type Tool } from './rt';
 
@@ -39,7 +39,8 @@ export function deviceTarget(query: string): Target | null {
 }
 export const deviceKindOf = (query: string) => {
   const r = resolveDevice(query);
-  return r.kind === 'one' ? r.device.kind : r.kind === 'group' ? r.devices[0].kind : undefined;
+  // A group is as risky as its riskiest member: "lights and garage" must still ask before opening the garage.
+  return r.kind === 'one' ? r.device.kind : r.kind === 'group' ? (r.devices.find((d) => RISKY_KINDS.has(d.kind)) ?? r.devices[0]).kind : undefined;
 };
 
 /** Device kind for a step, including the step inside a schedule ("every day at 7 open the garage"). */
@@ -118,7 +119,7 @@ export const deviceTools: Record<string, Tool<any>> = {
   'device.list': {
     async run(a: { room?: string }) {
       const list = listDevices().filter((d) => !a.room || (d.room ?? '').toLowerCase().includes(a.room.toLowerCase()));
-      if (!list.length) return { say: 'No devices. Just me and the couch.' };
+      if (!list.length) return { say: 'No devices yet.' };
       const items = ids(list.map((d) => ({ kind: 'device' as const, title: d.name, detail: `${d.room ?? ''} · ${d.adapter}`, data: { id: d.id } })));
       return { items, chosen: items[0], say: `${list.length} devices. Panel's open if you want to look.` };
     },
@@ -217,6 +218,8 @@ export const deviceTools: Record<string, Tool<any>> = {
         if (!key) throw new ToolError('Press the button on the Hue bridge, then ask me again.', 'clarify');
         // Each light on the bridge becomes a device. Names from the bridge are data, used only as names.
         const lights = ((await hueRequest({ ...cfg, key }, 'GET', '/clip/v2/resource/light')) as { data?: { id: string; metadata?: { name?: string } }[] }).data ?? [];
+        // Same bridge added again (new IP after a router reboot): replace its lights instead of doubling every one.
+        for (const d of listDevices()) if (d.adapter === 'hue' && d.config.pin === cert.pin) removeDevice(d.id);
         lights.slice(0, 50).forEach((l, i) =>
           addDevice({ ...base, id: `hue-${slug}-${i + 1}`, name: (l.metadata?.name ?? `${a.name} ${i + 1}`).slice(0, 40), kind: 'light', adapter: 'hue', config: { ...cfg, key, rid: l.id }, capabilities: ['power', 'brightness', 'colorTemp', 'color'] }),
         );

@@ -1,6 +1,7 @@
 // Memory: MongoDB `couch` (profiles incl. remembered facts, habits, plays), mirrored in local files so it works offline.
 // Never stored in Mongo: file paths/names/contents, request text, URLs, device names, API keys.
 import { MongoClient, type Collection } from 'mongodb';
+import MiniSearch from 'minisearch';
 import { randomUUID } from 'node:crypto';
 import { setServers } from 'node:dns';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,9 @@ let facts: string[] = [];
 const localFile = (n: string) => join(dir, n);
 const readJson = <T>(n: string, d: T): T => {
   try {
-    return JSON.parse(readFileSync(localFile(n), 'utf8')) as T;
+    const v = JSON.parse(readFileSync(localFile(n), 'utf8')) as T;
+    // A damaged file must not stop the start: same kind of thing as the default, or the default.
+    return v && typeof v === 'object' && Array.isArray(v) === Array.isArray(d) ? v : d;
   } catch {
     return d;
   }
@@ -48,9 +51,11 @@ export async function initMemory(userData: string): Promise<string | null> {
   days = readJson('habit-days.json', {});
   offered = readJson('habit-offers.json', []);
   profile = readJson<Profile | null>('profile.json', null);
+  if (profile && ![profile.likes, profile.sadMusic, profile.funny].every(Array.isArray)) profile = null;
   facts = readJson<string[]>('facts.json', []).filter((f) => typeof f === 'string').slice(-50); // local copy: the profile survives restarts without Mongo
+  loadGraph();
   const uri = process.env.MONGODB_URI;
-  if (!uri) return "No MONGODB_URI, so history won't be saved. Everything else works.";
+  if (!uri) return null; // Mongo not set up on purpose: local files keep everything, no need to say it every launch
   try {
     client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: 'couch' });
     await client.connect().catch(async (e: Error) => {
@@ -155,15 +160,117 @@ export async function recordPlay(title: string, channel: string) {
 }
 
 /** Forget me: Mongo docs, the local install id, habit files. The caller also drops the file index. */
-export async function forgetMe() {
-  if (db) await Promise.all([db.profiles.deleteMany({ _id: installId }), db.habits.deleteMany({ installId }), db.plays.deleteMany({ installId })]).catch(() => undefined);
-  for (const f of ['install-id', 'habit-days.json', 'habit-offers.json', 'profile.json', 'facts.json']) rmSync(localFile(f), { force: true });
+/** Returns a line to say when the cloud copy could not be deleted, else null. */
+export async function forgetMe(): Promise<string | null> {
+  const cloud = db
+    ? await Promise.all([db.profiles.deleteMany({ _id: installId }), db.habits.deleteMany({ installId }), db.plays.deleteMany({ installId })]).then(
+        () => true,
+        () => false,
+      )
+    : !process.env.MONGODB_URI; // no Mongo set up: nothing in the cloud to delete
+  const warn = cloud ? null : "Forgot everything on this PC, but couldn't reach the memory database to delete the copy there. Try again when it's online.";
+  for (const f of ['install-id', 'habit-days.json', 'habit-offers.json', 'profile.json', 'facts.json', 'memory-graph.json', 'projects.json', 'project-backups']) rmSync(localFile(f), { force: true, recursive: true });
   profile = null;
   facts = [];
   days = {};
   offered = [];
-  installId = randomUUID();
+  graph = { nodes: [], edges: [] };
+  graphIndex = null;
+  if (!warn) {
+    // The cloud copy is gone (or never existed): start fresh. Otherwise keep the id so "forget me" can still find it later.
+    installId = randomUUID();
+  }
   writeFileSync(localFile('install-id'), installId);
+  return warn;
 }
 
 export const closeMemory = () => client?.close().catch(() => undefined);
+
+// ---------- low-compute local memory graph (JSON + MiniSearch, zero extra LLM calls) ----------
+
+export type NodeKind = 'person' | 'project' | 'app' | 'topic' | 'preference';
+type GraphNode = { id: string; kind: NodeKind; label: string; weight: number; lastSeen: number };
+type GraphEdge = { from: string; rel: string; to: string; weight: number; lastSeen: number };
+type GraphData = { nodes: GraphNode[]; edges: GraphEdge[] };
+
+const MAX_GRAPH_NODES = 250;
+let graph: GraphData = { nodes: [], edges: [] };
+let graphIndex: MiniSearch<{ id: string; text: string }> | null = null;
+
+function rebuildGraphIndex() {
+  graphIndex = new MiniSearch<{ id: string; text: string }>({ fields: ['text'], storeFields: ['id'], searchOptions: { prefix: true, fuzzy: 0.2 } });
+  graphIndex.addAll(graph.nodes.map((n) => ({ id: n.id, text: n.label })));
+}
+
+function loadGraph() {
+  const raw = readJson<Partial<GraphData>>('memory-graph.json', {});
+  graph = {
+    nodes: Array.isArray(raw.nodes) ? raw.nodes.slice(0, MAX_GRAPH_NODES) : [],
+    edges: Array.isArray(raw.edges) ? raw.edges : [],
+  };
+  rebuildGraphIndex();
+}
+
+function saveGraph() {
+  if (!dir) return;
+  writeFileSync(localFile('memory-graph.json'), JSON.stringify(graph));
+}
+
+function upsertNode(label: string, kind: NodeKind, now: number): string {
+  const cleanLabel = label.trim().slice(0, 80);
+  const id = cleanLabel.toLowerCase();
+  const existing = graph.nodes.find((n) => n.id === id);
+  if (existing) {
+    existing.weight += 1;
+    existing.lastSeen = now;
+    return existing.id;
+  }
+  graph.nodes.push({ id, kind, label: cleanLabel, weight: 1, lastSeen: now });
+  return id;
+}
+
+/** Add or reinforce a local relationship (e.g. "Mom" --uses--> "WhatsApp Web"). Capped at 250 nodes. */
+export function rememberEdge(from: string, rel: string, to: string, kind: NodeKind = 'topic'): void {
+  const f = from.trim();
+  const r = rel.trim().slice(0, 30);
+  const t = to.trim();
+  if (!f || !r || !t) return;
+  const now = Date.now();
+  const fromId = upsertNode(f, kind, now);
+  const toId = upsertNode(t, 'topic', now);
+  const edge = graph.edges.find((e) => e.from === fromId && e.rel === r && e.to === toId);
+  if (edge) {
+    edge.weight += 1;
+    edge.lastSeen = now;
+  } else {
+    graph.edges.push({ from: fromId, rel: r, to: toId, weight: 1, lastSeen: now });
+  }
+  if (graph.nodes.length > MAX_GRAPH_NODES) {
+    // Prune lowest-weight/oldest nodes and orphan edges.
+    graph.nodes.sort((a, b) => b.weight * 1000 + b.lastSeen / 1e9 - (a.weight * 1000 + a.lastSeen / 1e9));
+    graph.nodes = graph.nodes.slice(0, MAX_GRAPH_NODES);
+    const keep = new Set(graph.nodes.map((n) => n.id));
+    graph.edges = graph.edges.filter((e) => keep.has(e.from) && keep.has(e.to));
+  }
+  rebuildGraphIndex();
+  saveGraph();
+}
+
+/** Fast (< 2 ms) MiniSearch recall of top relevant subgraph facts for prompt injection. */
+export function recallGraph(query: string, limit = 5): string[] {
+  if (!query.trim() || !graph.nodes.length || !graphIndex) return [];
+  const hits = graphIndex.search(query).slice(0, limit);
+  if (!hits.length) return [];
+  const hitIds = new Set(hits.map((h) => h.id));
+  const labels = new Map(graph.nodes.map((n) => [n.id, n.label]));
+  const lines: string[] = [];
+  for (const e of graph.edges) {
+    if (hitIds.has(e.from) || hitIds.has(e.to)) {
+      lines.push(`${labels.get(e.from) ?? e.from} ${e.rel} ${labels.get(e.to) ?? e.to}`);
+      if (lines.length >= limit) break;
+    }
+  }
+  return lines;
+}
+
+export const graphStats = () => ({ nodes: graph.nodes.length, edges: graph.edges.length });

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stick</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #fff; font: 18px/1.3 system-ui, sans-serif; }
+  /* Round 432x432 screen: keep everything inside the circle. */
+  main { box-sizing: border-box; height: 100%; padding: 12% 15%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+  button { font-size: 18px; min-width: 64px; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 22px; background: #ffb46b; color: #111; }
+  button:disabled { opacity: 0.4; }
+  #mic { width: 38vmin; height: 38vmin; min-width: 96px; min-height: 96px; border-radius: 50%; font-size: 22px; font-weight: 600; }
+  #mic.on { background: #ff5a4e; color: #fff; }
+  #no { background: #555; color: #fff; }
+  .row { display: flex; gap: 6px; width: 100%; }
+  .quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; width: 100%; }
+  .quick button { min-width: 0; min-height: 30px; padding: 4px 9px; font-size: 12px; border-radius: 14px; background: #262626; color: #ffb46b; }
+  input { box-sizing: border-box; flex: 1; min-width: 0; font-size: 16px; padding: 6px 10px; border: 0; border-radius: 14px; }
+  #send { min-width: 44px; padding: 6px 10px; font-size: 16px; }
+  #out { font-size: 16px; white-space: pre-line; max-height: 30%; overflow: auto; }
+  #out.err { color: #ff8a80; }
+  #yn { display: none; gap: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <button id="mic">Talk</button>
+  <div id="out" role="status"></div>
+  <div id="yn"><button id="yes">Yes</button><button id="no">No</button></div>
+  <div class="quick" aria-label="Quick actions">
+    <button data-cmd="next tab">Tab</button>
+    <button data-cmd="list open windows">Win</button>
+    <button data-cmd="what is on my screen">Screen</button>
+    <button data-cmd="mute">Mute</button>
+    <button data-cmd="lock the PC">Lock</button>
+  </div>
+  <div class="row">
+    <input id="t" autocomplete="off" enterkeyhint="send" maxlength="300" aria-label="Type instead">
+    <button id="send" aria-label="Send">&#10148;</button>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let token = '';
+  try { token = localStorage.getItem('couchToken') || ''; } catch {}
+  let confirmId = '';
+  let rec = null;
+  const quickBtns = [...document.querySelectorAll('.quick button')];
+  const buttons = [$('mic'), $('send'), $('yes'), $('no'), ...quickBtns];
+  quickBtns.forEach((b) => b.addEventListener('click', () => token && post('/cmd', JSON.stringify({ text: b.dataset.cmd }))));
+  const PRESETS = {
+    default: [['Tab', 'next tab'], ['Win', 'list open windows'], ['Screen', 'what is on my screen'], ['Mute', 'mute'], ['Lock', 'lock the PC']],
+    code: [['Git', 'check git status'], ['Tests', 'run tests'], ['Types', 'run typecheck'], ['Win', 'list open windows'], ['Screen', 'what is on my screen']],
+    browser: [['Tab', 'next tab'], ['Prev', 'previous tab'], ['Down', 'scroll down'], ['Screen', 'what is on my screen'], ['Mute', 'mute']],
+  };
+  function applyPreset(mode) {
+    const list = PRESETS[mode] || PRESETS.default;
+    quickBtns.forEach((b, i) => { if (list[i]) { b.textContent = list[i][0]; b.dataset.cmd = list[i][1]; } });
+  }
+  let es = null;
+  function connectEvents() {
+    if (!token || es) return;
+    es = new EventSource('/events?token=' + encodeURIComponent(token));
+    es.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'notify' && msg.text) show([msg.text]);
+        if (msg.type === 'context' && msg.mode) applyPreset(msg.mode);
+      } catch {}
+    };
+    es.onerror = () => { if (es) { es.close(); es = null; setTimeout(connectEvents, 5000); } };
+  }
+
+  // No token yet: the laptop shows a 4-digit code, the watch types it on the number pad and gets the token back.
+  function mode() {
+    $('t').placeholder = token ? 'or type' : 'Code';
+    $('t').inputMode = token ? 'text' : 'numeric';
+    $('t').maxLength = token ? 300 : 4;
+    if (token) return void connectEvents();
+    show(['Getting a code...']);
+    fetch('/pin', { method: 'POST' })
+      .then((r) => show(r.ok ? ['Type the 4-digit code shown on the PC'] : [r.status === 403 ? 'Pairing locked. Restart Stick.' : 'Error ' + r.status], !r.ok))
+      .catch(() => show(["Can't reach PC"], true));
+  }
+  async function pair(code) {
+    try {
+      const r = await fetch('/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: code }) });
+      if (!r.ok) {
+        show([r.status === 401 ? 'Wrong code. New one on the PC.' : 'Error ' + r.status], true);
+        return setTimeout(mode, 1500);
+      }
+      token = (await r.json()).token;
+      try { localStorage.setItem('couchToken', token); } catch {}
+      mode();
+      show(['Paired. Tap the box and talk.']);
+    } catch {
+      show(["Can't reach PC"], true);
+    }
+  }
+  function show(lines, err) {
+    $('out').className = err ? 'err' : '';
+    $('out').textContent = lines.slice(0, 3).join('\n'); // the full answer is on the laptop's card
+  }
+
+  async function post(path, body, type) {
+    buttons.forEach((b) => (b.disabled = true));
+    show(['...']);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 70000); // speech-to-text plus the 45 s server limit
+    try {
+      const r = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': type || 'application/json', Authorization: 'Bearer ' + token },
+        body,
+        signal: ctl.signal,
+      });
+      if (r.status === 401) {
+        token = '';
+        try { localStorage.removeItem('couchToken'); } catch {}
+        mode();
+        return show(['Wrong token'], true);
+      }
+      if (r.status === 429) return show(['PC busy'], true);
+      if (!r.ok) return show(['Error ' + r.status], true);
+      const j = await r.json();
+      confirmId = j.confirm ? j.confirm.id : '';
+      $('yn').style.display = confirmId ? 'flex' : 'none';
+      const lines = j.confirm ? [j.confirm.summary, ...j.reply] : j.reply;
+      show(j.heard ? ['"' + j.heard + '"', ...lines] : lines);
+    } catch {
+      show(["Can't reach PC"], true);
+    } finally {
+      clearTimeout(timer);
+      buttons.forEach((b) => (b.disabled = false));
+    }
+  }
+
+  // Tap to talk, tap again to send. Stops by itself after 10 s.
+  async function talk() {
+    if (rec) return rec.stop();
+    if (!token) return show(['Type the code below first'], true);
+    // Browsers allow the page mic only on https. On http the keyboard's own mic still works: open the keyboard.
+    if (!window.isSecureContext || !navigator.mediaDevices) {
+      $('t').focus();
+      return show(['Tap the mic on the keyboard, speak, then send']);
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks = [];
+      r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      r.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        rec = null;
+        $('mic').className = '';
+        $('mic').textContent = 'Talk';
+        const mime = (r.mimeType || type || 'audio/webm').replace(/\s+/g, '');
+        if (chunks.length) post('/audio', new Blob(chunks, { type: mime }), mime);
+      };
+      r.start();
+      rec = r;
+      $('mic').className = 'on';
+      $('mic').textContent = 'Send';
+      show(['Listening...']);
+      setTimeout(() => r.state === 'recording' && r.stop(), 10000);
+    } catch {
+      $('t').focus();
+      show(['Mic blocked. Use the keyboard mic.'], true);
+    }
+  }
+
+  function send() {
+    const v = $('t').value.trim();
+    if (!v || $('send').disabled) return;
+    $('t').value = '';
+    if (!token) return pair(v);
+    post('/cmd', JSON.stringify({ text: v }));
+  }
+
+  $('mic').onclick = talk;
+  $('send').onclick = send;
+  $('t').addEventListener('keydown', (e) => e.key === 'Enter' && send());
+  $('yes').onclick = () => post('/confirm', JSON.stringify({ id: confirmId, yes: true }));
+  $('no').onclick = () => post('/confirm', JSON.stringify({ id: confirmId, yes: false }));
+  mode();
+</script>
+</body>
+</html>

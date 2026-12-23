@@ -35,7 +35,18 @@ export type Organic = { title: string; link: string; snippet: string };
 export async function siteSearch(domain: string, query: string, filetype?: string, signal?: AbortSignal): Promise<Organic[]> {
   const q = `site:${domain} ${query}${filetype ? ` filetype:${filetype}` : ''}`;
   const body = await call({ engine: 'google', q, num: '10' }, signal);
-  return ((body.organic_results as Organic[] | undefined) ?? []).slice(0, 10).map((r) => ({ title: String(r.title ?? ''), link: String(r.link ?? ''), snippet: String(r.snippet ?? '') }));
+  return organic(body);
+}
+
+const organic = (body: Record<string, unknown>): Organic[] =>
+  ((body.organic_results as Organic[] | undefined) ?? []).slice(0, 10).map((r) => ({ title: String(r.title ?? ''), link: String(r.link ?? ''), snippet: String(r.snippet ?? '') }));
+
+/** The whole web. Google's own answer box (weather, scores, conversions) comes first when there is one. */
+export async function webSearch(query: string, signal?: AbortSignal): Promise<{ facts: string; hits: Organic[] }> {
+  const body = await call({ engine: 'google', q: query, num: '8' }, signal);
+  const box = ['answer_box', 'sports_results', 'knowledge_graph'].flatMap((k) => (body[k] ? [JSON.stringify(body[k]).slice(0, 2000)] : []));
+  const hits = organic(body).filter((h) => /^https?:/.test(h.link));
+  return { facts: [...box, ...hits.map((h) => `${h.title} (${h.link}): ${h.snippet}`)].join('\n'), hits };
 }
 
 export type Video = { title: string; link: string; videoId: string; channel: string; length: string };

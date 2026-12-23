@@ -1,8 +1,8 @@
 :root {
   --ink: #1d1b19;
-  --paper: #fffaf0;
-  --accent: #b5562e;
-  --muted: #6b645c;
+  --paper: #fff;
+  --accent: #2563eb;
+  --muted: #5f6570;
   font-family: system-ui, 'Segoe UI', sans-serif;
   font-size: 14px;
 }
@@ -25,7 +25,7 @@
   outline-offset: 2px;
 }
 
-/* ---------- couch window: transparent, fixed 240x210 ---------- */
+/* ---------- stickman window: transparent, fixed 240x210 ---------- */
 
 body.couch {
   margin: 0;
@@ -39,9 +39,11 @@ body.couch {
 
 .bubble {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 4px;
+  bottom: 110px; /* just over his head, growing upwards */
+  left: 50%;
+  translate: -50%;
+  width: max-content;
+  max-width: 228px;
   padding: 6px 9px;
   background: var(--paper);
   color: var(--ink);
@@ -49,120 +51,350 @@ body.couch {
   border-radius: 8px;
   font-size: 12.5px;
   line-height: 1.3;
-  max-height: 52px;
-  overflow: hidden;
+  max-height: 96px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  z-index: 1;
 }
 
-.ask {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 4px;
-  z-index: 2;
-}
-
-.ask input {
-  width: 100%;
-  padding: 6px 8px;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-}
-
-.stage {
-  position: absolute;
-  left: 24px;
-  bottom: 0;
-  width: 192px;
-  height: 144px;
-}
 
 #sprite {
-  width: 192px;
-  height: 144px;
-  image-rendering: pixelated;
+  position: absolute;
+  inset: 0;
+  width: 240px;
+  height: 210px;
   display: block;
 }
 
-.collapse,
-.quit {
+/* His buttons stay out of the way until the mouse, the keyboard or the mic needs them. */
+.tools {
   position: absolute;
-  top: 0;
-  right: 26px;
-  width: 20px;
-  height: 20px;
+  left: 164px;
+  top: 106px;
+  display: grid;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+body.near .tools,
+.tools:focus-within {
+  opacity: 1;
+}
+
+/* Walking or crawling he fills the window: no buttons on his face. */
+body.away .tools {
+  visibility: hidden;
+}
+
+.tools button {
+  width: 26px;
+  height: 26px;
   padding: 0;
+  display: grid;
+  place-items: center;
   border: 2px solid var(--ink);
-  border-radius: 4px;
+  border-radius: 50%;
   background: var(--paper);
   color: var(--ink);
   font: 700 12px/1 system-ui;
   cursor: pointer;
 }
 
-.quit {
-  right: 0;
-}
-
-.quit:hover {
+.tools .quit:hover {
   background: #d2382b;
   color: #fff;
 }
 
-body.collapsed .quit {
-  display: none;
-}
 
-.mic {
-  position: absolute;
-  top: 0;
-  right: 52px;
-  width: 24px;
-  height: 20px;
-  padding: 0;
-  border: 2px solid var(--ink);
-  border-radius: 4px;
-  background: var(--paper);
-  color: var(--ink);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
+/* ---------- dialogue: comic balloons on glass ---------- */
 
-.mic.on {
-  background: #d2382b;
-  color: #fff;
-}
-
-body.collapsed .mic {
-  display: none;
-}
-
-body.collapsed .bubble,
-body.collapsed .ask {
-  display: none;
-}
-
-/* ---------- results window ---------- */
-
-body.results {
+body.talk {
   margin: 0;
-  padding: 0 12px 12px;
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  min-height: 100vh;
-  overflow-x: hidden;
-  background: var(--paper);
+  height: 100vh;
+  padding: 0 22px 6px;
+  overflow: hidden;
+  background: transparent;
   color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.log {
+  list-style: none;
+  margin: 0 -22px; /* room for the tails, which overflow would cut off */
+  padding: 24px 24px 4px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  mask-image: linear-gradient(transparent, #000 28px);
+}
+
+.log > :first-child {
+  margin-top: auto;
+}
+
+.msg {
+  position: relative;
+  flex: none;
+  max-width: 88%;
+  padding: 8px 13px;
+  border: 2.5px solid var(--ink);
+  border-radius: 18px;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  animation: pop 0.18s ease-out;
+  transition: opacity 0.3s;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    scale: 0.85;
+  }
+}
+
+/* He stands on the right by default, so his balloons hug that side and yours the other. */
+.him,
+.dots,
+.steps {
+  align-self: flex-end;
+  transform-origin: bottom right;
+}
+
+.you {
+  align-self: flex-start;
+  background: #cfe3ff;
+  transform-origin: bottom left;
+}
+
+body.right :is(.him, .dots, .steps) {
+  align-self: flex-start;
+}
+
+body.right .you {
+  align-self: flex-end;
+}
+
+/* The tail: an ink triangle with a white one on top, only on the newest balloon, toward his head. */
+.msg:last-child:not(.you)::before,
+.msg:last-child:not(.you)::after {
+  content: '';
+  position: absolute;
+  right: -20px;
+  bottom: 10px;
+  width: 22px;
+  height: 20px;
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 78%, 0 72%);
+}
+
+.msg:last-child:not(.you)::after {
+  right: -13px;
+  bottom: 13.5px;
+  width: 17px;
+  height: 13px;
+  background: inherit;
+}
+
+body.right .msg:last-child:not(.you)::before {
+  right: auto;
+  left: -20px;
+  scale: -1 1;
+}
+
+body.right .msg:last-child:not(.you)::after {
+  right: auto;
+  left: -13px;
+  scale: -1 1;
+}
+
+body.no-tail .msg::before,
+body.no-tail .msg::after {
+  display: none;
+}
+
+/* what he is doing: a comic caption box */
+.steps {
+  border-radius: 4px;
+  background: #fff7c2;
+  font-size: 13px;
+  padding: 6px 12px;
+}
+
+.steps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.steps li {
+  padding-left: 20px;
+  position: relative;
+  color: var(--muted);
+}
+
+.steps li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  font-weight: 700;
+}
+
+.steps li.now {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.steps li.now::before {
+  content: '▸';
+}
+
+.dots {
+  display: flex;
+  gap: 5px;
+  padding: 12px 15px;
+}
+
+.dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+  animation: hop 0.9s infinite;
+}
+
+.dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes hop {
+  30% {
+    translate: 0 -5px;
+  }
+  60% {
+    translate: 0;
+  }
+}
+
+/* chat closed: only the card that needs the user */
+body.peek .ask,
+body.peek .msg:not(.card) {
+  display: none;
+}
+
+.msg .close {
+  position: absolute;
+  top: -11px;
+  left: -11px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.msg:not(.card) .close,
+body:not(.peek) .close {
+  display: none;
+}
+
+/* long idle: only the last balloon stays */
+body.quiet .msg:not(:last-child, .open, .card) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.msg h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.msg p {
+  margin: 0;
 }
 
 .muted {
   color: var(--muted);
 }
 
-.cards {
+.msg button {
+  font: inherit;
+  font-weight: 600;
+  padding: 4px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.msg button:hover {
+  background: #e8edf5;
+}
+
+.msg .yes {
+  background: var(--accent);
+  color: #fff;
+}
+
+.msg .yes:hover {
+  background: #1d4fc4;
+}
+
+.msg.open {
+  border-width: 4px;
+}
+
+.msg .shot {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+}
+
+.choice {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.choice .yes {
+  flex: 1;
+}
+
+.answer {
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.answer ul,
+.answer ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.answer p + p {
+  margin-top: 6px;
+}
+
+.set ol {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -170,161 +402,42 @@ body.results {
   gap: 10px;
 }
 
-.cards li {
-  border: 2px solid var(--ink);
-  border-radius: 8px;
-  padding: 10px;
-  background: #fff;
+.set > button {
+  margin-top: 10px;
 }
 
-.cards h2 {
-  margin: 0 0 4px;
-  font-size: 15px;
-}
-
-.cards p {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.sheet {
-  border: 3px solid var(--ink);
-  border-radius: 10px;
-  max-width: 300px;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.sheet dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 10px;
-}
-
-.sheet dt {
-  font-weight: 700;
-}
-
-.sheet dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.sheet .shot {
-  display: block;
-  max-width: 100%;
-  border: 2px solid var(--ink);
-  border-radius: 4px;
-  margin: 0 0 10px;
-}
-
-.sheet-buttons {
-  display: flex;
-  gap: 8px;
-}
-
-.sheet-buttons button {
-  font: inherit;
-  padding: 8px 14px;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
-  background: #fff;
-  cursor: pointer;
-}
-
-.sheet-buttons .yes {
-  flex: 1;
-  font-size: 18px;
-  font-weight: 700;
-  background: var(--accent);
-  color: #fff;
-}
-
-/* ---------- result sets, undo ---------- */
-
-.cards .set ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.cards .set ol li {
-  border-top: 1px solid #ddd;
-  padding-top: 6px;
-}
-
-.pop-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin: 0 -12px 10px;
-  padding: 8px 10px;
-  background: var(--paper);
-  border-bottom: 2px solid var(--ink);
-  -webkit-app-region: drag; /* drag the popup by its header */
-}
-
-.pop-head button {
-  -webkit-app-region: no-drag;
-  font: inherit;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-/* the summary button fills the header, so the grip is the part you can grab to drag the popup */
-.pop-grip {
-  cursor: grab;
-  padding: 0 4px;
-  font-size: 16px;
-  line-height: 1;
-  color: var(--paper);
-  user-select: none;
-}
-
-.pop-summary {
-  flex: 1;
-  text-align: left;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 2px 0;
-}
-
-.pop-close {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-}
-
-body.compact {
-  overflow: hidden;
-}
-
-body.compact main {
+.set.done .yes,
+.set.done > button {
   display: none;
 }
 
-.cards .thumb {
+.set .kind {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.set .snippet {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.set .picked {
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.set .thumb {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 4px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
   margin-bottom: 6px;
-}
-
-.cards .snippet {
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .bar {
@@ -334,30 +447,57 @@ body.compact main {
   margin-top: 6px;
 }
 
-.bar button,
-.set > button,
-.undo {
-  font: inherit;
-  padding: 4px 10px;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
+.ask {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px 4px 14px;
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
   background: #fff;
-  cursor: pointer;
 }
 
-.bar .yes {
-  background: var(--accent);
+.ask:focus-within {
+  border-color: var(--accent);
+}
+
+.ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.ask button {
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
   color: #fff;
+  font: inherit;
   font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
 }
 
-.set.done .yes,
-.set.done > button {
-  display: none;
+.ask #stop {
+  padding: 0 14px;
 }
 
-.undo {
-  margin-bottom: 10px;
+.ask #stop,
+.ask .on {
+  background: #d2382b;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 /* ---------- devices panel ---------- */
@@ -541,12 +681,6 @@ table.privacy th {
   background: #f1e8d8;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-    animation: none !important;
-  }
-}
 
 .keys input {
   display: block;
@@ -558,142 +692,6 @@ table.privacy th {
   border-radius: 6px;
 }
 
-/* ---------- results popup: cozy pass ----------
-   Cream backdrop, paper slips for results, one rust header. The only shadow is on the slips:
-   they sit on the cream like notes on a table. */
-
-body.results {
-  --cream: #f6ecd9;
-  background: var(--cream);
-  font-size: 14px;
-}
-
-.pop-head {
-  background: var(--accent);
-  border-bottom-color: var(--ink);
-}
-
-.pop-head button {
-  color: var(--paper);
-}
-
-.pop-summary::before {
-  content: '';
-  display: inline-block;
-  width: 14px;
-  height: 9px;
-  margin-right: 8px;
-  vertical-align: 1px;
-  /* a tiny couch: back, seat, two legs */
-  background:
-    linear-gradient(var(--paper), var(--paper)) 0 0 / 4px 7px no-repeat,
-    linear-gradient(var(--paper), var(--paper)) 0 4px / 14px 3px no-repeat,
-    linear-gradient(var(--paper), var(--paper)) 1px 7px / 2px 2px no-repeat,
-    linear-gradient(var(--paper), var(--paper)) 11px 7px / 2px 2px no-repeat;
-}
-
-.cards li {
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--ink);
-}
-
-.cards .set ol li {
-  box-shadow: none;
-  border: 0;
-  border-top: 2px dotted #d9c9ac;
-  border-radius: 0;
-  padding: 8px 0 4px;
-  background: transparent;
-}
-
-.cards .set ol li:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.cards h2 {
-  font-size: 15px;
-  line-height: 1.3;
-}
-
-.cards .kind {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
-  border: 1.5px solid var(--ink);
-  border-radius: 3px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: lowercase;
-  vertical-align: 1px;
-}
-
-.bar button:first-child:not(.yes) {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 700;
-}
-
-.bar button:hover,
-.set > button:hover {
-  background: #efe0c4;
-}
-
-.bar .yes:hover,
-.bar button:first-child:not(.yes):hover {
-  background: #9c4626;
-}
-
-#empty {
-  margin: 4px 0 0;
-}
-
-.cards .picked {
-  margin: 0 0 6px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-/* answer cards: readable text, real lists, slim scrollbar inside the frame */
-.cards li.answer {
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.cards li.answer p + p,
-.cards li.answer ul,
-.cards li.answer ol {
-  margin-top: 8px;
-}
-
-.cards li.answer ul,
-.cards li.answer ol {
-  margin-bottom: 0;
-  padding-left: 20px;
-}
-
-.cards li.answer ul li,
-.cards li.answer ol li {
-  border: 0;
-  box-shadow: none;
-  padding: 0 0 4px;
-  background: transparent;
-  white-space: normal;
-}
-
-body.results::-webkit-scrollbar {
-  width: 8px;
-}
-
-body.results::-webkit-scrollbar-thumb {
-  background: #c9b48a;
-  border-radius: 4px;
-}
-
-body.results::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 .bubble {
   max-height: none;
   display: -webkit-box;
@@ -701,20 +699,9 @@ body.results::-webkit-scrollbar-track {
   -webkit-box-orient: vertical;
 }
 
-/* the line-clamp display above must not beat [hidden]: an empty bubble showed as a bar */
-.bubble[hidden],
-.ask[hidden] {
-  display: none;
-}
-
-/* while typing, the input replaces the bubble instead of stacking on it */
-body.couch:has(.ask:not([hidden])) .bubble {
-  display: none;
-}
-
-/* one clean border on the input, no second focus ring around it */
-.ask input:focus,
-.ask input:focus-visible {
-  outline: none;
-  border-color: var(--accent);
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
 }

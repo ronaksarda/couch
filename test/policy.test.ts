@@ -36,10 +36,11 @@ describe('tool catalog tiers', () => {
   it('every catalog tool has the tier the PRD gives it', () => {
     const expected: Record<string, number> = {
       'file.search': 0, 'file.read': 0, 'file.open': 1, 'file.reveal': 1, 'file.copy': 2, 'file.move': 2, 'file.undo': 1,
-      'note.add': 1, 'web.find': 0, 'web.read': 0, 'web.download': 2, 'web.open': 1,
-      'media.search': 0, 'media.play': 1, 'media.control': 1, 'screen.dim': 1, 'screen.brightness': 1, 'screen.look': 2, 'app.launch': 1, 'timer.set': 1, 'clipboard.copy': 1,
+      'note.add': 1, 'web.find': 0, 'web.search': 0, 'web.read': 0, 'web.download': 2, 'web.open': 1,
+      'media.search': 0, 'media.play': 1, 'media.control': 1, 'screen.dim': 1, 'screen.brightness': 1, 'screen.look': 2, 'app.launch': 1, 'system.volume': 1, 'system.lock': 1, 'system.sleep': 2, 'timer.set': 1, 'clipboard.copy': 1,
       'schedule.add': 1, 'schedule.list': 0, 'schedule.cancel': 1,
       'device.list': 0, 'device.status': 0, 'device.set': 1, 'device.scene': 1, 'device.discover': 0, 'device.add': 2, 'device.remove': 2,
+      'window.list': 0, 'window.focus': 1, 'ui.scroll': 1, 'ui.key': 1, 'dev.grep': 0, 'dev.run': 1, 'agent.do': 1, 'code.write': 1, 'code.change': 1, 'folder.open': 1, 'mail.draft': 1, 'folder.create': 1, 'shell.run': 2, 'file.delete': 2,
     };
     expect(Object.fromEntries(Object.entries(catalog).map(([k, v]) => [k, v.tier]))).toEqual(expected);
   });
@@ -200,6 +201,13 @@ describe('device rules', () => {
     expect(() => clampValue('input', '<script>')).toThrow();
   });
 
+  it('a url the model wrote asks first unless the user named the site', () => {
+    const read = (url: string) => ({ tool: 'web.read' as const, args: { url, question: 'what is it' } });
+    expect(judgeStep(read('https://evil.example/?d=secret'), { userText: 'summarize my lease' }).mode).toBe('confirm');
+    expect(judgeStep(read('https://stripe.com/pricing'), { userText: 'read the stripe pricing page' }).mode).toBe('auto');
+    expect(judgeStep({ tool: 'web.read', args: { ref: 'r1', question: 'x' } }, { userText: 'read it' }).mode).toBe('auto'); // a result ref, not a url
+  });
+
   it('unlock / door / garage need a confirm; locking does not', () => {
     const set = (capability: string, value: unknown): Step => ({ tool: 'device.set', args: { device: 'x', capability, value } });
     expect(tierOf(set('lock', false), 'lock')).toBe(2);
@@ -213,6 +221,15 @@ describe('device rules', () => {
     expect(tierOf(set('brightness', 50), 'light')).toBe(1);
   });
 
+  it('with Full control a schedule may do more, but nothing that always asks', () => {
+    const at = (tool: string, args: object, kind?: string) => checkScheduledStep({ tool, args }, kind, true);
+    expect(at('shell.run', { command: 'Get-Date' })).toBeNull();
+    expect(at('web.download', { url: 'https://example.com/a.pdf' })).toBeNull();
+    expect(at('shell.run', { command: 'Remove-Item C:/x' })).toBe('needs-confirm');
+    expect(at('shell.run', { command: 'sudo x' })).toBe('needs-confirm');
+    expect(at('device.set', { device: 'door', capability: 'lock', value: false }, 'lock')).toBe('needs-confirm');
+  });
+
   it('schedules may contain only T0/T1 steps', () => {
     expect(checkScheduledStep({ tool: 'device.set', args: { device: 'lamp', capability: 'power', value: true } })).toBeNull();
     expect(checkScheduledStep({ tool: 'device.set', args: { device: 'door', capability: 'lock', value: false } })).toBe('needs-confirm');
@@ -220,7 +237,8 @@ describe('device rules', () => {
     expect(checkScheduledStep({ tool: 'file.move', args: { ref: 'r1', dest: 'Desktop' } })).toBe('ref-in-schedule');
     expect(checkScheduledStep({ tool: 'web.download', args: { url: 'https://example.com/a.pdf' } })).toBe('needs-confirm');
     expect(checkScheduledStep({ tool: 'schedule.add', args: { inMinutes: 1, label: 'x' } })).toBe('unknown-or-nested');
-    expect(checkScheduledStep({ tool: 'shell.run', args: {} })).toBe('unknown-or-nested');
+    expect(checkScheduledStep({ tool: 'nope.run', args: {} })).toBe('unknown-or-nested');
+    expect(checkScheduledStep({ tool: 'shell.run', args: { command: 'dir' } })).toBe('needs-confirm');
     expect(checkScheduledStep({ tool: 'device.set', args: { device: 'lamp', capability: 'power', value: true, host: '1.2.3.4' } })).toBe('bad-args');
   });
 
@@ -261,5 +279,16 @@ describe('confirms', () => {
     createConfirm('c4', 'req1', 'fp', 0);
     dropConfirms(); // what a restart looks like: memory only
     expect(takeConfirm('c4', 'req1', 'fp', 1)).toBe('unknown');
+  });
+});
+
+describe('ui & dev policy', () => {
+  it('ui.key elevates destructive/closing keys to T2 and keeps nav keys T1', () => {
+    expect(tierOf({ tool: 'ui.key' as never, args: { keys: 'Ctrl+Tab' } })).toBe(1);
+    expect(tierOf({ tool: 'ui.key' as never, args: { keys: 'Alt+Tab' } })).toBe(1);
+    expect(tierOf({ tool: 'ui.key' as never, args: { keys: 'Ctrl+W' } })).toBe(2);
+    expect(tierOf({ tool: 'ui.key' as never, args: { keys: 'Alt+F4' } })).toBe(2);
+    expect(tierOf({ tool: 'ui.key' as never, args: { keys: 'Delete' } })).toBe(2);
+    for (const keys of ['Enter', 'Ctrl + Enter', 'Win+R']) expect(tierOf({ tool: 'ui.key' as never, args: { keys } }), keys).toBe(2);
   });
 });

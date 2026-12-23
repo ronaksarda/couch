@@ -1,10 +1,11 @@
+import { spawn } from 'node:child_process';
 import { app, BrowserWindow, powerSaveBlocker, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, type IpcMainEvent, type MenuItemConstructorOptions, type Rectangle } from 'electron';
 import { config as loadEnv } from 'dotenv';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { loadSettings, saveSettings, type Settings } from './settings';
-import { line, type LineKind } from './persona';
+import { ASKS_HELP, HELP, HELP_SAID, line, type LineKind } from './persona';
 import { isNoise, speak, sttReady, transcribe, ttsReady } from './voice';
 import * as drive from './drive';
 import type { CardItem, CouchEvent, DeviceView, GuyState, Rect } from './preload';
@@ -13,32 +14,39 @@ import { brainStatus, ollamaTag, pullModel, setProvider, setRateLimitHook, TAG_S
 import { initRegistry, listDevices, setSimVisible, type DeviceState } from './devices/registry';
 import { addFact, closeMemory, forgetMe, initMemory, knowsAnything } from './memory';
 import * as onboarding from './onboarding';
+import { forgetLearned, initLearn, learnedSummary } from './learn';
+import { afterWake, startWake, stopWake, type Heard } from './wake';
+import { forgetPeople, initPeople, peopleFile } from './people';
 import { flushTrace, initTrace } from './trace';
 import type { Step } from './policy';
 import { getChaos, initSim, simState } from './devices/sim';
 import { adapterFor } from './devices/adapters';
 import { onDeviceState } from './tools/devices';
 import { cardAction, fileTools, resetIndex, setRoots, startIndex } from './tools/files';
+import { warmUp } from './tools/hands';
 import { dim } from './tools/local';
 import { playerBounds } from './tools/media';
 import { cancelSchedule, listSchedules, startSchedules } from './tools/schedule';
 import { cleanupSessions } from './tools/web';
 import { rt, type Item } from './tools/rt';
+import { pushWatchEvent, startWatch, watchCert, type WatchReply } from './watch';
 
 // Chromium gives audio "focus" to one player at a time: a video starting paused his voice. Both play now.
 app.commandLine.appendSwitch('disable-features', 'AudioFocusEnforcement,MediaSessionService,HardwareMediaKeyHandling');
 
 // Keys: a .env next to the app (dev), or in the user data folder (installed build). Never sent to the renderer.
-loadEnv({ path: [join(app.getAppPath(), '.env'), join(app.getPath('userData'), '.env')], quiet: true });
+// The user data file comes first: dotenv keeps the first value it sees, even an empty one copied from .env.example.
+loadEnv({ path: [join(app.getPath('userData'), '.env'), join(app.getAppPath(), '.env')], quiet: true });
 initTrace(); // Sentry must start before the app is ready; it is a no-op without SENTRY_DSN
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL; // set only by `npm run dev`
 const COUCH_W = 240;
 const COUCH_H = 210;
 const HOTKEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+`', 'Control+Alt+C', 'F9'];
+const STOP_KEY = 'Control+Alt+X';
 const SLEEP_MS = 5 * 60_000;
-// The public download page. Set COUCH_SITE_URL once the .tech domain points at Render.
-const SITE_URL = process.env.COUCH_SITE_URL ?? '';
+// The public download page.
+const SITE_URL = process.env.COUCH_SITE_URL || 'https://ronaksarda.github.io/couch/';
 
 let settings: Settings;
 let couch: BrowserWindow;
@@ -61,9 +69,13 @@ let phase: drive.Phase = 'idle';
 let listening = false;
 let skipAudio = false; // the user typed instead of talking: drop the half-recording
 let sayId = 0;
-let popupMoved = false; // the user dragged the results popup somewhere: keep it there
+let agentBusy = false; // the agent loop is on a task
+let chatOpen = false; // the chat only shows when the user opens it, never on its own
 let sleepTimer: NodeJS.Timeout | null = null;
 let sulkTimer: NodeJS.Timeout | null = null;
+let watchOut: WatchReply | null = null; // what he says during a watch request, sent back to the watch
+let watchJob: Promise<unknown> | null = null;
+let watchAsked: () => void = () => undefined;
 
 // ---------- helpers ----------
 
@@ -77,7 +89,9 @@ function emit(target: BrowserWindow | null, ev: CouchEvent) {
 }
 
 function pushState() {
-  emit(couch, { t: 'state', state: phase !== 'idle' ? phase : guy });
+  const state = phase !== 'idle' ? phase : agentBusy && guy !== 'listening' && guy !== 'talking' ? 'working' : guy;
+  emit(couch, { t: 'state', state });
+  emit(results, { t: 'state', state: guy === 'thinking' && !agentBusy ? 'thinking' : state });
 }
 
 function setGuy(s: GuyState) {
@@ -97,14 +111,16 @@ function sulk() {
 function say(text: string, cacheAudio = false) {
   const id = ++sayId;
   emit(couch, { t: 'say', id, text });
+  emit(results, { t: 'say', id, text });
+  if (watchOut) watchOut.reply.push(text);
+  else pushWatchEvent({ type: 'notify', text });
   demoLog({ say: text, id });
-  if (text.length > 100 && results) showCard('Mr. Couch', text); // the bubble fits about 3 lines: the whole answer goes in the popup too
   if (guy === 'idle') setGuy('talking');
-  if (!settings.voice) return;
+  if (!settings.voice || settings.muted) return;
   void speak(text, cacheAudio).then((bytes) => {
-    if (!bytes) return;
+    if (settings.muted) return;
     emit(couch, { t: 'audio', id, bytes }); // the couch queues lines in order
-    if (process.env.COUCH_DEMO) writeFileSync(`${process.env.COUCH_DEMO}.say-${id}.mp3`, bytes), demoLog({ audio: id });
+    if (process.env.COUCH_DEMO && bytes) writeFileSync(`${process.env.COUCH_DEMO}.say-${id}.mp3`, bytes), demoLog({ audio: id });
   });
 }
 const sayKind = (k: LineKind) => say(line(k), true); // fixed lines repeat: cache their audio. Dynamic replies are never cached.
@@ -143,81 +159,100 @@ function createCouch() {
     skipTaskbar: true,
     hasShadow: false,
     alwaysOnTop: true,
-    focusable: false, // idle couch never takes focus; the text box turns it on briefly
+    focusable: false, // a click on him never takes the keyboard away from the user, and he is not in Alt+Tab
     show: false,
-    title: 'Couch',
+    title: 'Stick',
+    icon: trayIcon(),
     webPreferences: { ...secure, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
   });
-  // Z-order: 'floating' = HWND_TOPMOST on Windows. Stays above normal and borderless-fullscreen windows,
-  // and lets exclusive-fullscreen games and video players cover it instead of fighting them.
+  // 'floating' = above normal windows, below the Alt+Tab screen, the taskbar and fullscreen games.
   couch.setAlwaysOnTop(true, 'floating');
-  couch.setIgnoreMouseEvents(true, { forward: true });
   // Windows can nudge the size when crossing monitors with different scaling; force it back.
   couch.on('resize', () => {
     const [w, h] = couch.getSize();
     if (w !== COUCH_W || h !== COUCH_H) couch.setBounds({ ...couch.getBounds(), width: COUCH_W, height: COUCH_H });
   });
-  couch.once('ready-to-show', () => couch.showInactive());
+  const showCouch = () => couch.showInactive();
+  couch.once('ready-to-show', showCouch);
+  couch.webContents.once('did-finish-load', showCouch);
   couch.on('close', (e) => !quitting && e.preventDefault());
   void couch.loadURL(pageUrl('index'));
 }
 
-const POP_SMALL = { width: 300, height: 48 };
-const POP_BIG = { width: 360, height: 460 };
+const TALK = { width: 360, height: 560 };
+const mouseIn = new Set<BrowserWindow>();
 
-function createResults() {
-  // A small popup beside the couch, not an app window: no frame, no taskbar button, expands when clicked.
+/** The chat: comic balloons on a see-through window next to him. Hidden until asked for; only the balloons take the mouse. */
+function createTalk() {
   results = new BrowserWindow({
-    ...POP_SMALL,
+    ...TALK,
     show: false,
+    transparent: true,
+    backgroundColor: '#00000000',
     frame: false,
     resizable: false,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
+    hasShadow: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    title: 'Couch',
+    title: 'Stick: dialogue',
     icon: trayIcon(),
-    backgroundColor: '#fffaf0',
-    webPreferences: secure,
+    webPreferences: { ...secure, backgroundThrottling: false },
   });
   results.setAlwaysOnTop(true, 'floating');
-  results.on('will-move', () => (popupMoved = true)); // user drags only; our own setBounds does not fire it
+  results.setIgnoreMouseEvents(true);
   results.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
-    results.hide();
+    showTalk(false);
   });
+  // A crashed window would leave him silent until a restart.
+  results.webContents.on('render-process-gone', () => !quitting && setTimeout(() => results.reload(), 500));
   void results.loadURL(pageUrl('results'));
 }
 
-/** Place the popup beside the couch at a given size, bottoms aligned, inside the screen. */
-function placePopup(size: { width: number; height: number }) {
-  const c = drive.couchBounds();
-  const { width: w, height: h } = size;
-  const area = screen.getDisplayMatching(c).workArea;
-  const fit = (x: number, y: number) => ({ x: Math.min(Math.max(x, area.x), area.x + area.width - w), y: Math.min(Math.max(y, area.y), area.y + area.height - h), width: w, height: h });
-  // Dragged by the user: keep their spot, only the size changes.
-  if (popupMoved) return results.setBounds(fit(results.getBounds().x, results.getBounds().y + results.getBounds().height - h));
-  let b = fit(c.x - w - 12 >= area.x ? c.x - w - 12 : c.x + c.width + 12, c.y + c.height - h);
-  // Never on top of the video player: slide left of it if they overlap.
+/** Beside his home corner, tail at his head. Off to the side of the video player when that is open. */
+function dockTalk() {
+  if (!results || results.isDestroyed()) return;
+  const h = drive.homeBounds();
+  const area = screen.getDisplayMatching(h).workArea;
+  const { width, height } = TALK;
+  const mid = h.x + h.width / 2;
+  const left = mid - 26 - width >= area.x; // he stands on the right of it when there is room
+  let x = left ? mid - 26 - width : mid + 26;
+  const want = h.y + 178 - height; // 178: just under his chin, plus the type box
+  const y = Math.min(Math.max(want, area.y), area.y + area.height - height);
   const p = playerBounds();
-  if (p && b.x < p.x + p.width && p.x < b.x + w && b.y < p.y + p.height && p.y < b.y + h) b = fit(p.x - w - 12, b.y);
-  results.setBounds(b);
+  const clash = p && x < p.x + p.width && p.x < x + width && y < p.y + p.height && p.y < y + height;
+  if (clash) x = Math.max(area.x, p.x - width - 12);
+  results.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
+  emit(results, { t: 'dock', side: left ? 'left' : 'right', tail: !clash && Math.abs(want - y) < 20 });
 }
 
-/** Show the results popup beside the couch without taking focus. */
-function showResults(focus = false) {
-  if (!results.isVisible()) placePopup(results.getSize()[1] > POP_SMALL.height ? POP_BIG : POP_SMALL);
+function showTalk(on: boolean, focus = false) {
+  chatOpen = on;
+  for (const w of [couch, results]) emit(w, { t: 'talk', open: on });
+  buildTray();
+  if (!on) return results.hide();
+  dockTalk();
   if (focus) {
     results.show();
     results.focus();
-  } else results.showInactive();
+    emit(results, { t: 'openInput' });
+  } else if (!results.isVisible()) results.showInactive();
+}
+
+/** A question, a choice or a long answer: only that one card shows, then it goes away again. */
+function peek() {
+  if (chatOpen || results.isVisible()) return;
+  dockTalk();
+  results.showInactive();
 }
 
 function showCard(title: string, body: string) {
-  showResults();
+  peek();
   emit(results, { t: 'card', title, body });
 }
 
@@ -233,7 +268,7 @@ function createDevices() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    title: 'Couch devices',
+    title: 'Stick: devices',
     icon: trayIcon(),
     backgroundColor: '#fffaf0',
     webPreferences: secure,
@@ -275,18 +310,16 @@ async function pushDeviceList() {
 
 // ---------- setup and privacy windows ----------
 
-/** Lost him? Tray click brings the couch above everything (fullscreen browsers included) for 10 s, then back to normal. */
+/** Lost him? A tray click puts him on top of the other windows. */
 function summon() {
   couch.showInactive();
-  couch.setAlwaysOnTop(true, 'screen-saver');
   couch.moveTop();
-  say('Here. Still sitting.');
-  setTimeout(() => couch.setAlwaysOnTop(true, 'floating'), 10_000);
+  say('Here I am.');
 }
 
 function setupWindow(): BrowserWindow {
   if (setup && !setup.isDestroyed()) return setup;
-  setup = new BrowserWindow({ width: 640, height: 720, show: false, title: 'Couch setup', icon: trayIcon(), autoHideMenuBar: true, webPreferences: secure });
+  setup = new BrowserWindow({ width: 640, height: 720, show: false, title: 'Stick setup', icon: trayIcon(), autoHideMenuBar: true, webPreferences: secure });
   setup.on('closed', onboarding.stopQuestions);
   void setup.loadURL(pageUrl('onboarding'));
   return setup;
@@ -337,16 +370,18 @@ async function doForgetMe() {
     defaultId: 1,
     cancelId: 1,
     title: 'Forget me',
-    message: 'Delete your taste profile, habits and play history, the install id, and the file index?',
-    detail: 'Your files are not touched. Couch rebuilds the index next time.',
+    message: 'Delete your taste profile, habits and play history, everything he learned, the install id, and the file index?',
+    detail: 'Your files are not touched. Stick rebuilds the index next time.',
   });
   if (response !== 0) return;
-  await forgetMe();
+  const warn = await forgetMe();
+  forgetLearned();
+  forgetPeople();
   await resetIndex();
   indexing = false;
   saveAndApply({ shortcuts: [] });
   startFiles();
-  say("Forgot you. Who are you again?");
+  say(warn ?? 'Forgot you. Who are you again?');
 }
 
 async function addFolder() {
@@ -362,9 +397,9 @@ function about() {
   void dialog
     .showMessageBox({
       type: 'info',
-      title: 'About Couch',
-      message: `Couch ${app.getVersion()}`,
-      detail: `A lazy pixel guy on a driving couch. Brain: open-weight Gemma, local through Ollama by default.\nMIT license.${SITE_URL ? `\n${SITE_URL}` : ''}`,
+      title: 'About Stick',
+      message: `Stick ${app.getVersion()}`,
+      detail: `A small stickman who works your PC for you. Brain: open-weight Gemma, local through Ollama by default.\nMIT license.${SITE_URL ? `\n${SITE_URL}` : ''}`,
       buttons: SITE_URL ? ['Open website', 'Close'] : ['Close'],
     })
     .then(({ response }) => SITE_URL && response === 0 && void shell.openExternal(SITE_URL));
@@ -375,7 +410,7 @@ const runSteps = (label: string, steps: Step[]) => void workflow.request(label, 
 
 // ---------- requests ----------
 
-const QUIT_LINES = ['Fine. Leaving. Finally.', 'Okay, shutting down. Wake me up later.', 'Bye. Lights off on my way out.'];
+const QUIT_LINES = ['Okay, heading out.', 'Shutting down. See you later.', 'Bye.'];
 
 function quitWithGoodbye() {
   say(QUIT_LINES[Math.floor(Math.random() * QUIT_LINES.length)]);
@@ -384,30 +419,62 @@ function quitWithGoodbye() {
 
 const pickLine = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
+// "close yourself", "quit", "go away": everything shuts down, nothing left running.
+const isQuit = (text: string) =>
+  /^(please )?((close|quit|exit|shut ?down|turn off|go away|leave|kill)( (yourself|the app|couch|stick|now|everything|it all))*|stop (yourself|the app|couch|stick))( please)?[.!]*$/i.test(text);
+
+/**
+ * Run one watch request and collect what he says meanwhile. The couch window behaves exactly as for typed text.
+ * A question in the middle of a task goes back to the watch at once; its answer then waits for the rest of that task.
+ */
+async function forWatch(work: () => unknown): Promise<WatchReply> {
+  const out: WatchReply = { reply: [] };
+  watchOut = out;
+  const asked = new Promise<void>((r) => (watchAsked = r));
+  const r = work();
+  const job: Promise<unknown> = r === 'mid' && watchJob ? watchJob : Promise.resolve(r);
+  watchJob = job;
+  // Until the task itself is over, it stays a watch request: no Full control.
+  const over = () => {
+    if (watchJob === job) watchJob = watchOut = null;
+  };
+  void job.then(over, over);
+  await Promise.race([job, asked]);
+  return out;
+}
+
+// "Mute yourself", "stop talking" is his voice. Plain "mute" stays the PC's sound.
+const HUSH = /^(?:hey |ok |please |stick |couch )*(?:(?:mute|silence) (?:yourself|your voice)|(?:stop|quit) talking|be quiet|shut up|(unmute (?:yourself|your voice)|(?:you can )?(?:talk|speak) again))(?: please)?[.!]*$/i;
+
 async function handleText(raw: string, stalled = false) {
   const text = raw.trim();
+  if (text) emit(results, { t: 'you', text });
   if (isNoise(text)) {
     sayKind('huh');
     setGuy('idle');
     return;
   }
   if (onboarding.answer(text)) return void setGuy('idle'); // one of the five setup questions is open
+  // "Remember to call Mom at 6" is a reminder, not a fact: that goes to the brain.
   // Memory, answered here: saving a fact, re-asking the questions, or admitting he knows nothing yet.
-  const rem = /^(?:hey |couch |please )*(?:remember|don'?t forget|note to self|keep in mind)(?: that)?[:,]? (.{3,200})$/i.exec(text);
+  const rem = /^(?:hey |couch |stick |please )*(?:remember|don'?t forget|note to self|keep in mind)(?: that)?[:,]? (?!to\b)(.{3,200})$/i.exec(text);
   if (rem) {
     addFact(rem[1].replace(/[.!]+$/, ''));
-    return void say(pickLine(['Got it. Remembered.', "Noted. I'll remember that.", 'Filed away. In my head. On the couch.']));
+    return void say(pickLine(['Got it. Remembered.', "Noted. I'll remember that.", 'Filed away.']));
   }
-  if (/\b(ask me|redo|update|change|set up|setup)\b.*\b(preferences|taste|questions|likes)\b/i.test(text)) {
-    say('Fine. Five questions. Answer each one, or say skip.');
+  if (/^(?:(?:hey|couch|stick|please|can you) )*(?:ask me|redo|update|change|set up|setup) (?:about )?(?:my |the |your )?(?:preferences|taste|questions|likes)\b.{0,12}$/i.test(text)) {
+    say('Sure. Five questions. Answer each one, or say skip.');
     return void setTimeout(() => onboarding.askAgain(), 2500);
   }
-  if (/\b(what do you know about me|what do i like|my (\w+ )?(preferences|taste|favou?rites?)|do you (know|remember) (me|what i like))\b/i.test(text) && !knowsAnything()) {
+  if (/\b(what do you know about me|what do i like|my (\w+ )?(preferences|taste|favou?rites?)|do you (know|remember) (me|what i like))[?.! ]*$/i.test(text) && !knowsAnything()) {
     return void say("I don't know much yet. Say 'remember I love sci-fi', or 'ask me my preferences'.");
   }
-  // "close yourself", "quit", "go away": everything shuts down, nothing left running.
-  if (/^(please )?(close|quit|exit|shut ?down|turn off|go away|leave|kill|stop)( (yourself|the app|couch|now|everything|it all))*( please)?[.!]*$/i.test(text) && !/^stop[.!]*$/i.test(text)) {
-    return quitWithGoodbye();
+  if (isQuit(text)) return quitWithGoodbye();
+  const quiet = HUSH.exec(text.trim());
+  if (quiet) return void (setMuted(!quiet[1]), setGuy('idle'));
+  if (ASKS_HELP.test(text)) {
+    emit(results, { t: 'card', title: 'What I can do', body: HELP });
+    return void say(pickLine(HELP_SAID));
   }
   try {
     await workflow.request(text, stalled);
@@ -416,14 +483,37 @@ async function handleText(raw: string, stalled = false) {
   }
 }
 
+function setMuted(on: boolean) {
+  saveAndApply({ muted: on });
+  if (on) emit(couch, { t: 'stopAudio' });
+  emit(couch, { t: 'status', text: on ? 'Muted. Still working.' : 'Voice is back.' });
+  buildTray();
+}
+
+function setListen(on: boolean) {
+  emit(couch, { t: 'listen', on });
+  if (on) emit(couch, { t: 'status', text: 'Listening...' });
+}
+
+/** Typed in the dialogue, or an empty result from the recorder. */
+function typed(text: string) {
+  if (listening) {
+    // The recorder ended with nothing (silence), or the user typed while the mic was on: the next mic press must start, not stop.
+    skipAudio = !!text;
+    listening = false;
+    setListen(false);
+  }
+  void handleText(text);
+}
+
 async function handleAudio(bytes: Uint8Array, mime: string) {
   if (skipAudio) return void (skipAudio = false);
   listening = false;
-  emit(couch, { t: 'listen', on: false });
+  setListen(false);
   if (!settings.voice) return setGuy('idle'); // voice off: no audio leaves the machine
   if (!sttReady()) {
     say('No voice key set up. Type it instead.');
-    emit(couch, { t: 'openInput' });
+    showTalk(true);
     return setGuy('idle');
   }
   setGuy('thinking'); // he scratches his head while listening back; no "on it" line before the answer
@@ -433,24 +523,54 @@ async function handleAudio(bytes: Uint8Array, mime: string) {
   } catch (e) {
     console.error('[couch] stt failed:', e instanceof Error ? e.name : 'unknown');
     say('Voice service is down. Type it for me.');
-    emit(couch, { t: 'openInput' });
+    showTalk(true);
     return setGuy('idle');
   }
   await handleText(text, true);
 }
 
+let checking = false; // is it really for him?
+/** "Hey couch" was heard on this PC. Alone it is like a click on him; with a request behind it, the request starts at once. */
+async function called({ audio }: Heard) {
+  if (!settings.voice || settings.pauseListening || listening || checking) return;
+  if (!audio) return onHotkey();
+  if (!sttReady()) return;
+  checking = true;
+  const text = await transcribe(audio, 'audio/wav').catch(() => '');
+  checking = false;
+  const wish = afterWake(text);
+  if (wish === null || listening) return; // the TV, or a coach: nothing happens
+  if (isNoise(wish)) return onHotkey();
+  emit(couch, { t: 'stopAudio' });
+  setGuy('thinking');
+  await handleText(wish, true);
+}
+
+let wakeTries = 0;
+function setWake() {
+  if (!settings.wakeWord || !settings.voice || settings.pauseListening) return stopWake();
+  startWake(
+    (h) => ((wakeTries = 0), void called(h)),
+    (why) => {
+      stopWake();
+      if (why === 'no-english') {
+        say('Windows has no English speech pack here, so I cannot hear my name. Click me instead.');
+        return saveAndApply({ wakeWord: false });
+      }
+      // The microphone was unplugged, or the helper died: try again, less and less often.
+      setTimeout(setWake, Math.min(300_000, 5000 * 2 ** wakeTries++)).unref();
+    },
+  );
+}
+
 function onHotkey() {
   emit(couch, { t: 'stopAudio' }); // edge 4: talking gets cut off, we listen
-  if (guy === 'asleep') {
-    setGuy('idle');
-    sayKind('wake');
-  }
   if (!settings.voice || settings.pauseListening) {
-    emit(couch, { t: 'openInput' });
+    showTalk(true, true);
     return;
   }
   listening = !listening; // globalShortcut has no key-up: press to start, press to stop
-  emit(couch, { t: 'listen', on: listening });
+  setListen(listening);
   setGuy(listening ? 'listening' : 'thinking');
 }
 
@@ -462,8 +582,13 @@ function registerHotkey(): boolean {
   } catch {
     ok = false;
   }
+  try {
+    globalShortcut.register(STOP_KEY, () => void workflow.stop());
+  } catch {
+    // taken by another app: saying or typing "stop" still works
+  }
   if (!ok) say(`Can't grab ${settings.hotkey}. Something else has it. Pick one in the tray.`, false);
-  tray?.setToolTip(ok ? `Couch (${settings.hotkey})` : 'Couch: hotkey taken, change it here');
+  tray?.setToolTip(ok ? `Stick (${settings.hotkey}, stop: ${STOP_KEY})` : 'Stick: hotkey taken, change it here');
   return ok;
 }
 
@@ -478,8 +603,7 @@ const Cmd = z.discriminatedUnion('c', [
     x: z.number().finite(),
     y: z.number().finite(),
   }),
-  z.object({ c: z.literal('input'), on: z.boolean() }),
-  z.object({ c: z.literal('text'), text: z.string().max(500) }),
+  z.object({ c: z.literal('text'), text: z.string().max(4000) }),
   z.object({
     c: z.literal('audio'),
     bytes: z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= 5_000_000),
@@ -487,8 +611,11 @@ const Cmd = z.discriminatedUnion('c', [
   }),
   z.object({ c: z.literal('micError') }),
   z.object({ c: z.literal('mic') }),
-  z.object({ c: z.literal('expand'), on: z.boolean() }),
-  z.object({ c: z.literal('closeResults') }),
+  z.object({ c: z.literal('cardGone') }),
+  z.object({ c: z.literal('toggleTalk') }),
+  z.object({ c: z.literal('mute') }),
+  z.object({ c: z.literal('talkReady') }),
+  z.object({ c: z.literal('stop') }),
   z.object({ c: z.literal('hideDevices') }),
   z.object({ c: z.literal('spoken'), id: z.number().int() }),
   z.object({ c: z.literal('confirm'), id: z.string().uuid(), yes: z.boolean() }),
@@ -511,6 +638,7 @@ const Cmd = z.discriminatedUnion('c', [
     lanDiscovery: z.boolean(),
     sendFileNames: z.boolean(),
     sendFileContents: z.boolean(),
+    fullControl: z.boolean(),
   }),
   z.object({ c: z.literal('obAnswer'), text: z.string().max(300) }),
   z.object({ c: z.literal('obSkip') }),
@@ -557,8 +685,11 @@ function onCmd(e: IpcMainEvent, raw: unknown) {
     return;
   }
   if (fromResults) {
-    if (cmd.c === 'expand') return placePopup(cmd.on ? POP_BIG : POP_SMALL);
-    if (cmd.c === 'closeResults') return results.hide();
+    if (cmd.c === 'talkReady') return emit(results, { t: 'talk', open: chatOpen });
+    if (cmd.c === 'cardGone') return void (!chatOpen && results.hide());
+    if (cmd.c === 'hit') return results.setIgnoreMouseEvents(!cmd.over);
+    if (cmd.c === 'text') return typed(cmd.text);
+    if (cmd.c === 'stop') return void workflow.stop();
     if (cmd.c === 'confirm') return workflow.answerConfirm(cmd.id, cmd.yes);
     if (cmd.c === 'pick') return workflow.answerPick(cmd.index);
     if (cmd.c === 'cardAction') {
@@ -587,27 +718,28 @@ function onCmd(e: IpcMainEvent, raw: unknown) {
       pushSettings();
       return pushState();
     case 'hit':
-      return couch.setIgnoreMouseEvents(!cmd.over, { forward: true });
+      return couch.setIgnoreMouseEvents(!cmd.over);
     case 'drag':
-      if (cmd.phase === 'start') drive.dragStart({ x: cmd.x, y: cmd.y });
+      if (cmd.phase === 'start') {
+        drive.dragStart({ x: cmd.x, y: cmd.y });
+        emit(couch, { t: 'status', text: pickLine(['Whoa!', 'Hey!', 'Put me down!', 'Wheee!']) });
+      }
       else if (cmd.phase === 'move') drive.dragMove({ x: cmd.x, y: cmd.y });
       else {
         const home = drive.dragEnd();
+        const same = home?.corner === settings.homeCorner.corner && !home.at && !settings.homeCorner.at && home.displayId === settings.homeCorner.displayId;
         if (home) saveAndApply({ homeCorner: home });
+        if (!home) sayKind('dropped');
+        else if (!same) emit(couch, { t: 'status', text: line('moved') });
+        dockTalk();
       }
-      return;
-    case 'input':
-      couch.setFocusable(cmd.on);
-      if (cmd.on) couch.focus();
       return;
     case 'text':
-      if (listening) {
-        // The recorder ended with nothing (silence), or the user typed while the mic was on: the next mic press must start, not stop.
-        skipAudio = !!cmd.text;
-        listening = false;
-        emit(couch, { t: 'listen', on: false });
-      }
-      return void handleText(cmd.text);
+      return typed(cmd.text);
+    case 'mute':
+      return setMuted(!settings.muted);
+    case 'toggleTalk':
+      return showTalk(!chatOpen, !chatOpen);
     case 'mic':
       return onHotkey(); // same as the hotkey: press to talk, press again (or go quiet) to stop
     case 'audio':
@@ -615,7 +747,7 @@ function onCmd(e: IpcMainEvent, raw: unknown) {
     case 'micError':
       listening = false;
       say('No mic I can use. Type it.');
-      emit(couch, { t: 'openInput' });
+      showTalk(true);
       return setGuy('idle');
     case 'spoken':
       if (cmd.id === sayId && guy === 'talking') setGuy('idle');
@@ -626,7 +758,7 @@ function onCmd(e: IpcMainEvent, raw: unknown) {
 // ---------- settings + tray ----------
 
 function pushSettings() {
-  emit(couch, { t: 'settings', reducedMotion: settings.reducedMotion || osReducedMotion, voice: settings.voice });
+  emit(couch, { t: 'settings', reducedMotion: settings.reducedMotion || osReducedMotion, voice: settings.voice, muted: settings.muted });
 }
 
 function saveAndApply(patch: Partial<Settings>) {
@@ -634,10 +766,30 @@ function saveAndApply(patch: Partial<Settings>) {
   saveSettings(settings);
   pushSettings();
   buildTray();
+  setWake();
 }
 
+const MAN = [
+  '................',
+  '......####......',
+  '.....#....#.....',
+  '.....#....#.....',
+  '.....#....#.....',
+  '......####......',
+  '.......##.......',
+  '...##########...',
+  '.......##.......',
+  '.......##.......',
+  '.......##.......',
+  '......#..#......',
+  '.....#....#.....',
+  '....#......#....',
+  '....#......#....',
+  '................',
+];
+
 function trayIcon() {
-  // 16x16 BGRA couch drawn in code: no image assets.
+  // 16x16 BGRA stickman drawn in code: no image assets. White edge, so he shows on light and dark taskbars.
   const buf = Buffer.alloc(16 * 16 * 4);
   const px = (x: number, y: number, [r, g, b]: number[]) => {
     const i = (y * 16 + x) * 4;
@@ -648,12 +800,12 @@ function trayIcon() {
   };
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
-      if (y >= 4 && y <= 9 && x >= 1 && x <= 4) px(x, y, [150, 70, 40]); // backrest
-      if (y >= 8 && y <= 11 && x >= 1 && x <= 14) px(x, y, [180, 90, 50]); // seat
-      if (y >= 6 && y <= 11 && x >= 13 && x <= 14) px(x, y, [150, 70, 40]); // arm
-      if (y >= 12 && y <= 14 && (x === 3 || x === 4 || x === 11 || x === 12)) px(x, y, [30, 30, 30]); // wheels
+      const on = (cx: number, cy: number) => MAN[cy]?.[cx] === '#';
+      if (on(x, y)) px(x, y, [29, 27, 25]);
+      else if ([-1, 0, 1].some((dy) => [-1, 0, 1].some((dx) => on(x + dx, y + dy)))) px(x, y, [255, 250, 240]);
     }
-  return nativeImage.createFromBitmap(buf, { width: 16, height: 16 });
+  const img = nativeImage.createFromBitmap(buf, { width: 16, height: 16 });
+  return nativeImage.createFromBuffer(img.toPNG());
 }
 
 async function checkBrain(announce: boolean) {
@@ -677,7 +829,7 @@ async function downloadBrain() {
     buttons: ['Download', 'Not now'],
     defaultId: 1,
     cancelId: 1,
-    title: 'Couch brain',
+    title: 'Stick brain',
     message: `Download ${tag} (${size}) through Ollama?`,
     detail: 'It runs on this computer. Big download, one time.',
   });
@@ -688,7 +840,7 @@ async function downloadBrain() {
       const pct = Math.floor(f * 100);
       if (pct >= shown + 5) emit(couch, { t: 'say', id: ++sayId, text: `Downloading my brain... ${(shown = pct)}%` });
     });
-    say('Brain downloaded. I can think now. Barely.');
+    say('Brain downloaded. I can think now.');
   } catch {
     say('Brain download failed. Disk space or network. Try again later.');
   }
@@ -715,6 +867,24 @@ function chaosMenu() {
     });
 }
 
+/** Turning it on is spelled out once. Turning it off is instant. */
+async function setFullControl(on: boolean) {
+  if (on) {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: ['Turn on', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Full control',
+      message: 'Let Stick act on this PC without asking first?',
+      detail:
+        'He will run commands, move files to the Recycle Bin, send messages, install and click on his own.\n\nHe reads web pages and messages while he works. A malicious one could try to trick him, and with this on there is no question in between.\n\nHe still asks before permanent deletes, sending files or secrets out, unlocking doors and spending money. He never uses administrator rights, and passwords are yours to type. Requests from the watch always ask.',
+    });
+    if (response !== 0) on = false;
+  }
+  saveAndApply({ fullControl: on });
+}
+
 function setBrain(brain: Settings['brain']) {
   saveAndApply({ brain });
   setProvider(brain);
@@ -739,7 +909,9 @@ function buildTray() {
         { label: `Download ${ollamaTag()} (${TAG_SIZES[ollamaTag()] ?? 'several GB'})`, enabled: settings.brain === 'ollama', click: () => void downloadBrain() },
       ],
     },
+    { label: 'Full control (act without asking)', type: 'checkbox', checked: settings.fullControl, click: (i) => void setFullControl(i.checked) },
     { label: 'Use voice', type: 'checkbox', checked: settings.voice, click: (i) => saveAndApply({ voice: i.checked }) },
+    { label: 'Mute his voice', type: 'checkbox', checked: settings.muted, click: (i) => setMuted(i.checked) },
     { label: 'Speak file names', type: 'checkbox', checked: settings.speakFileNames, click: (i) => saveAndApply({ speakFileNames: i.checked }) },
     {
       label: 'Allowed folders',
@@ -808,19 +980,23 @@ function buildTray() {
         ? settings.shortcuts.map((st) => ({ label: `${st.tool} ${Object.values(st.args).join(' ')}`.slice(0, 60), click: () => runSteps(st.tool, [st as Step]) }))
         : [{ label: 'None yet', enabled: false }],
     },
-    { label: 'Where is he? (show the couch)', click: summon },
+    { label: 'Where is he?', click: summon },
     {
       label: 'Move him to bottom-right',
       click: () => {
         saveAndApply({ homeCorner: { corner: 'br' } });
         drive.parkHome();
+        dockTalk();
         summon();
       },
     },
-    { label: 'Show recent results', click: () => showResults(true) },
+    { label: 'Names I should get right...', click: () => spawn('notepad.exe', [peopleFile()], { detached: true, stdio: 'ignore' }).on('error', () => undefined).unref() },
+    { label: 'What I learned', click: () => showCard('What I learned', learnedSummary()) },
+    { label: 'Show chat', type: 'checkbox', checked: chatOpen, click: (i) => showTalk(i.checked, i.checked) },
     { label: 'Dim screen', click: () => dim(60) },
     { label: 'Undim screen', click: () => dim(0) },
     { type: 'separator' },
+    { label: 'Listen for "hey couch"', type: 'checkbox', checked: settings.wakeWord, enabled: settings.voice, click: (i) => saveAndApply({ wakeWord: i.checked }) },
     { label: 'Pause listening', type: 'checkbox', checked: settings.pauseListening, click: (i) => saveAndApply({ pauseListening: i.checked }) },
     {
       label: 'Change hotkey',
@@ -907,10 +1083,16 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('tech.couch.app'); // taskbar says Couch, not Electron
 app.on('second-instance', () => couch && summon());
 
+function status(text: string) {
+  for (const w of [couch, results]) emit(w, { t: 'status', text });
+}
+
 app.whenReady().then(() => {
   settings = loadSettings();
   const userData = app.getPath('userData');
   void initMemory(userData).then((note) => note && say(note)); // edges 46-47: one line, then carry on
+  initLearn(userData);
+  initPeople(userData);
   setProvider(settings.brain); // only the user's choice; failures never switch it
   setRateLimitHook((s) => rt.progress(`Cloud brain wants a breather. ${s} seconds.`));
   initRegistry(userData);
@@ -921,16 +1103,28 @@ app.whenReady().then(() => {
     userData,
     settings: () => settings,
     say: (t: string) => say(t),
-    progress: (t: string) => emit(couch, { t: 'say', id: ++sayId, text: t }),
+    progress: status,
+    status, // shown, never spoken: only results are
+    full: () => settings.fullControl && !watchOut,
+    watch: () => !!watchOut,
+    redock: dockTalk,
+    working: (on: boolean) => {
+      agentBusy = on;
+      emit(results, { t: 'working', on });
+      pushState();
+    },
+    hideFromShots: (on: boolean) => {
+      for (const w of [couch, results]) w.setContentProtection(on);
+    },
+    ask: workflow.ask,
     raise: () => couch.moveTop(),
-    hideResults: () => results.hide(),
     runScheduled: workflow.runScheduled,
   });
   onboarding.initOnboarding({ win: setupWindow, settings: () => settings, save: saveAndApply, say: (t) => say(t), done: startFiles });
   lockDown();
   ipcMain.on('cmd', onCmd);
   createCouch();
-  createResults();
+  createTalk();
   createDevices();
   workflow.initWorkflow({
     say: (t) => say(t),
@@ -938,11 +1132,11 @@ app.whenReady().then(() => {
     thinking: () => setGuy('thinking'),
     idle: () => void ((guy === 'thinking' || guy === 'delivering') && setGuy('idle')),
     sulk,
-    cards: (items, picking) => {
+    cards: (items, picking, show) => {
       setNo++;
       for (const it of items) cardItems.set(`${setNo}:${it.id}`, it);
       while (cardItems.size > 200) cardItems.delete(cardItems.keys().next().value!);
-      showResults();
+      if (show) peek();
       const cards: CardItem[] = items.map(({ id, kind, title, detail, snippet, cloud, data }) => ({
         id,
         key: `${setNo}:${id}`,
@@ -956,8 +1150,9 @@ app.whenReady().then(() => {
       }));
       emit(results, { t: 'cards', items: cards, picking });
     },
-    card: (title, body) => {
-      showCard(title, body);
+    card: (title, body, show) => {
+      if (show) showCard(title, body);
+      else emit(results, { t: 'card', title, body }); // kept in the chat, nothing pops up
       if (title === 'Copied' || title === 'Moved') {
         emit(results, { t: 'undo', on: true });
         if (undoTimer) clearTimeout(undoTimer);
@@ -965,22 +1160,17 @@ app.whenReady().then(() => {
       }
     },
     confirm: (id, info) => {
-      showResults(true);
+      if (watchOut) watchAsked(), (watchOut.confirm = { id, summary: info.source === '-' ? info.action : `${info.action}: ${info.source}` });
+      peek(); // it does not take the keyboard: the user may be typing somewhere
       emit(results, { t: 'confirm', id, ...info });
     },
     closeConfirm: () => emit(results, { t: 'closeConfirm' }),
-    screenPoint: () => {
-      // Errands with no window to visit (dim, launch, timer, note, clipboard): the middle of the edge the couch lives on.
-      const area = screen.getPrimaryDisplay().workArea;
-      return { x: area.x + Math.round(area.width / 2), y: settings.homeCorner.corner.startsWith('t') ? area.y + 120 : area.y + area.height - 110 };
-    },
     offerShortcut: (step) => {
       if (settings.shortcuts.some((x) => x.tool === step.tool)) return;
       saveAndApply({ shortcuts: [...settings.shortcuts, step].slice(-5) });
       say('You do that a lot around now. Made you a shortcut in the tray.');
     },
     showTarget: (t) => {
-      if (t.kind === 'resultsWindow') showResults();
       if (t.kind === 'devicePanelTile' && !devices.isVisible()) {
         devices.showInactive();
         void pushDeviceList();
@@ -996,7 +1186,7 @@ app.whenReady().then(() => {
         const r = id ? tileRects.get(id) : undefined;
         return r ? ({ x: Math.round(c.x + r.x), y: Math.round(c.y + r.y), width: Math.round(r.width), height: Math.round(r.height) } satisfies Rectangle) : devices.getBounds();
       }
-      return results.isVisible() ? results.getBounds() : null;
+      return null; // his dialogue is where he lives: nothing to walk to
     },
 
     home: () => settings.homeCorner,
@@ -1006,26 +1196,84 @@ app.whenReady().then(() => {
       if (p === 'idle' && (guy === 'delivering' || guy === 'thinking')) guy = 'idle';
       pushState();
     },
+    onPoint: (at) => emit(couch, { t: 'point', at }),
     onMotion: (m) => emit(couch, { t: 'motion', ...m }),
     say: (t) => say(t),
   });
   drive.parkHome();
+  // Where is the mouse? Looked up 15 times a second. Electron's own way (forward: true) puts a hook on every mouse move of
+  // the whole PC, so the mouse of the user stutters whenever this process is busy.
+  setInterval(() => {
+    const at = screen.getCursorScreenPoint();
+    for (const w of [couch, results]) {
+      if (w.isDestroyed() || !w.isVisible()) continue;
+      const b = w.getBounds();
+      const inside = at.x >= b.x && at.y >= b.y && at.x < b.x + b.width && at.y < b.y + b.height;
+      if (inside) emit(w, { t: 'mouse', x: at.x - b.x, y: at.y - b.y });
+      else if (mouseIn.has(w)) emit(w, { t: 'mouse', x: -1, y: -1 });
+      if (inside) mouseIn.add(w);
+      else mouseIn.delete(w);
+    }
+  }, 66).unref();
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed'] as const) screen.on(ev as 'display-added', dockTalk);
   buildTray();
   registerHotkey();
   setGuy('idle');
+  // What he says before his page has loaded would be lost.
+  couch.webContents.once('did-finish-load', () => {
+    summon();
+    keyNotices();
+    void checkBrain(false);
+    setWake();
+  });
   startSchedules();
   if (settings.onboarded || settings.roots.length) startFiles(); // folders were picked already, even if the questions were skipped
   else onboarding.startOnboarding(); // the index waits for the folder consent
-  keyNotices();
+  setTimeout(() => void warmUp(), 1500);
   void cleanupSessions();
-  void checkBrain(false);
   if (process.env.COUCH_DEMO) void runDemo(process.env.COUCH_DEMO);
   // Real devices have no push channel here: refresh the panel every 15 s while it is visible.
   setInterval(() => devices.isVisible() && listDevices().some((d) => d.adapter !== 'sim') && void pushDeviceList(), 15_000).unref();
+  // Watch remote (WATCH_PLAN.md): off unless a token is set. Quit is refused from the watch: it could not reopen him.
+  const token = process.env.COUCH_WATCH_TOKEN ?? '';
+  if (token.length < 16) console.log('[couch] watch remote off: set COUCH_WATCH_TOKEN (16+ characters) to turn it on');
+  else {
+    const run = (text: string) => forWatch(() => (isQuit(text) ? say("Can't quit from the watch. Use the tray.") : handleText(text)));
+    const html = readFileSync(join(app.getAppPath(), 'electron', 'watch.html'), 'utf8');
+    void watchCert(userData).then((tls) =>
+      startWatch(
+        {
+          token,
+          html,
+          busy: workflow.busy,
+          showPin: (pin) => {
+            summon();
+            say(`Watch code: ${pin.split('').join(' ')}. Type it on the watch.`);
+          },
+          run,
+          // Same rule as the couch mic: voice off means no audio leaves the machine.
+          hear: async (bytes, mime) => {
+            if (!settings.voice || !sttReady()) return { reply: ['Voice is off on the PC. Use the keyboard.'] };
+            let text: string;
+            try {
+              text = (await transcribe(bytes, mime)).trim().slice(0, 300);
+            } catch (e) {
+              console.error('[couch] watch stt failed:', e instanceof Error ? e.name : 'unknown');
+              return { reply: ["Couldn't hear that. Try again."] };
+            }
+            return { heard: text, ...(await run(text)) };
+          },
+          confirm: (id, yes) => forWatch(() => workflow.answerConfirm(id, yes)),
+        },
+        tls,
+      ),
+    );
+  }
 });
 
 app.on('before-quit', () => {
   quitting = true;
+  stopWake();
   drive.cancelAll();
   void closeMemory();
   void flushTrace();

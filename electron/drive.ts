@@ -6,9 +6,10 @@ export type Target =
   | { kind: 'screenPoint'; x: number; y: number }
   | { kind: 'resultsWindow' }
   | { kind: 'devicePanelTile'; id: string }
-  | { kind: 'playerWindow' };
+  | { kind: 'playerWindow' }
+  | { kind: 'rect'; rect: Rectangle };
 
-export type Phase = 'idle' | 'departing' | 'driving' | 'arriving' | 'working' | 'returning' | 'parking';
+export type Phase = 'idle' | 'departing' | 'driving' | 'arriving' | 'working' | 'returning' | 'parking' | 'held' | 'falling' | 'crawling';
 
 export interface Motion {
   vel: number; // horizontal screen px/s, signed
@@ -16,13 +17,18 @@ export interface Motion {
   facing: 1 | -1;
 }
 
+export type Home = { corner: Corner; displayId?: number; at?: Point };
+
 export interface DriveDeps {
   windowRect(kind: 'resultsWindow' | 'playerWindow' | 'devicePanelTile', id?: string): Rectangle | null;
-  home(): { corner: Corner; displayId?: number };
+  /** at: where on that screen, as a share of the free room. Without it he stands in the corner. */
+  home(): Home;
   reducedMotion(): boolean;
   onPhase(p: Phase): void;
   onMotion(m: Motion): void;
   say(text: string): void;
+  /** Where to point, in window coordinates. Null: arm down. */
+  onPoint(p: Point | null): void;
 }
 
 export class Cancelled extends Error {}
@@ -30,7 +36,13 @@ export class Cancelled extends Error {}
 export const SPEED_CAP = 900;
 export const MIN_T = 0.6;
 export const MAX_T = 2.5;
-const STUCK_MS = 5000;
+const STUCK_S = 3;
+const CRAWL_SPEED = 260; // px/s at the fastest
+const GRAVITY = 2600;
+/** Dropped this close to a corner, he snaps into it. */
+const NEAR = 60;
+/** Let go while moving this fast (px/s): that was a throw. */
+const THROWN = 1400;
 const MARGIN = 8;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -105,9 +117,19 @@ function beside(r: Rectangle): Point {
   return { x, y: r.y + r.height - H };
 }
 
+// Where the stickman's shoulder is in the window, and how far his hand reaches (drawn in src/stick.ts).
+const SHOULDER = { x: 120, y: 138 };
+const REACH = 32;
+
+/** Stand next to a control, on its left if there is room, with the hand at its edge and the control itself uncovered. */
+export function reachFor(r: Rectangle, area = screen.getDisplayMatching(r).workArea): Point {
+  const left = r.x - 4 - REACH - SHOULDER.x;
+  return { x: left >= area.x ? left : r.x + r.width + 4 + REACH - SHOULDER.x, y: r.y + r.height / 2 - SHOULDER.y };
+}
+
 /** Is there a real window to drive to? */
 export function targetVisible(t: Target): boolean {
-  return t.kind === 'home' || t.kind === 'screenPoint' || deps.windowRect(t.kind, 'id' in t ? t.id : undefined) !== null;
+  return t.kind === 'home' || t.kind === 'screenPoint' || t.kind === 'rect' || deps.windowRect(t.kind, 'id' in t ? t.id : undefined) !== null;
 }
 
 function outing(): Point {
@@ -124,12 +146,16 @@ function resolveTarget(t: Target): Point {
     case 'home': {
       const h = deps.home();
       const d = screen.getAllDisplays().find((x) => x.id === h.displayId) ?? screen.getPrimaryDisplay();
-      p = cornerPoint(d.workArea, h.corner, W, H);
+      const a = d.workArea;
+      p = h.at ? { x: a.x + h.at.x * (a.width - W), y: a.y + h.at.y * (a.height - H) } : cornerPoint(a, h.corner, W, H);
       break;
     }
     case 'screenPoint':
       // Sit just left of the point so the arm reaches it; flip side near the left edge.
       p = beside({ x: t.x, y: t.y - H / 2, width: 1, height: H });
+      break;
+    case 'rect':
+      p = reachFor(t.rect);
       break;
     case 'devicePanelTile': {
       const r = deps.windowRect('devicePanelTile', t.id);
@@ -176,7 +202,7 @@ function tick() {
   if (t < seg.T) return;
   const b = win.getBounds();
   if (Math.abs(b.x - seg.p1.x) <= 2 && Math.abs(b.y - seg.p1.y) <= 2) return finish();
-  if (now - seg.start > STUCK_MS) {
+  if (t > seg.T + STUCK_S) {
     // The OS keeps refusing the move. Jump straight there.
     place(seg.p1);
     pos = { ...seg.p1 };
@@ -209,7 +235,7 @@ export function initDrive(w: BrowserWindow, d: DriveDeps) {
   screen.on('display-metrics-changed', onDisplays);
 }
 
-export async function driveTo(target: Target): Promise<void> {
+export async function driveTo(target: Target, pace: 'walk' | 'quick' | 'crawl' = 'walk'): Promise<void> {
   if (seg) {
     // Retarget mid-drive: keep current velocity so the Hermite curve brakes and turns smoothly.
     const keep = { ...vel };
@@ -227,8 +253,9 @@ export async function driveTo(target: Target): Promise<void> {
   }
   const dist = Math.hypot(p1.x - pos.x, p1.y - pos.y);
   if (dist < 2 && Math.hypot(vel.x, vel.y) < 1) return;
+  const T = pace === 'crawl' ? clamp((1.5 * dist) / CRAWL_SPEED, 1, 9) : pace === 'quick' ? clamp(duration(dist) / 2, 0.25, 0.9) : duration(dist);
   return new Promise<void>((resolve, reject) => {
-    seg = { target, p0: { ...pos }, v0: { ...vel }, p1, T: duration(dist), start: Date.now(), resolve, reject };
+    seg = { target, p0: { ...pos }, v0: { ...vel }, p1, T, start: Date.now(), resolve, reject };
     timer ??= setInterval(tick, 1000 / 60);
   });
 }
@@ -237,6 +264,9 @@ function setPhase(p: Phase) {
   phase = p;
   deps.onPhase(p);
 }
+
+/** Where he stands when he has nothing to do. His dialogue is placed from here, so it stays put while he walks. */
+export const homeBounds = (): Rectangle => ({ ...resolveTarget({ kind: 'home' }), width: W, height: H });
 
 export const couchBounds = (): Rectangle => ({ x: Math.round(pos.x), y: Math.round(pos.y), width: W, height: H });
 
@@ -292,10 +322,35 @@ export async function errand(target: Target, action: () => unknown, early = fals
   if (failure) throw failure;
 }
 
-async function goHome(id: number) {
+/** Agent loop: walk to a control and point at it. A drag or a newer errand cancels, which stops the whole task. */
+export async function visit(rect: Rectangle): Promise<void> {
+  const id = ++errandId;
+  deps.onPoint(null);
+  win.setIgnoreMouseEvents(true); // the click must land on the app behind him
+  setPhase('driving');
+  await driveTo({ kind: 'rect', rect }, 'quick');
+  if (id !== errandId) throw new Cancelled();
+  const x = clamp(pos.x + SHOULDER.x, rect.x, rect.x + rect.width);
+  facing = x >= pos.x + SHOULDER.x ? 1 : -1;
+  deps.onMotion({ vel: 0, accel: 0, facing });
+  deps.onPoint({ x: x - pos.x, y: rect.y + rect.height / 2 - pos.y });
+  setPhase('working');
+}
+
+/** The agent loop is over: arm down, walk home, after staying put for a while if he is showing something. */
+export function leave(stayMs = 0) {
+  const id = errandId;
+  setTimeout(() => {
+    if (id !== errandId) return; // dragged, or already on a newer errand
+    deps.onPoint(null);
+    if (phase === 'working') void goHome(id);
+  }, stayMs);
+}
+
+async function goHome(id: number, crawl = false) {
   try {
-    setPhase('returning');
-    await driveTo({ kind: 'home' });
+    setPhase(crawl ? 'crawling' : 'returning');
+    await driveTo({ kind: 'home' }, crawl ? 'crawl' : 'walk');
     if (id !== errandId) return;
     setPhase('parking');
     await delay(300);
@@ -308,33 +363,78 @@ async function goHome(id: number) {
 /** Stop everything where it is (drag start, quit). */
 export function cancelAll() {
   errandId++;
+  deps?.onPoint(null);
   if (seg) finish(new Cancelled());
   if (phase !== 'idle') setPhase('idle');
 }
 
 let dragFrom: { mouse: Point; couch: Point } | null = null;
+let dragAt = 0;
 
 export function dragStart(mouse: Point) {
   cancelAll();
   dragFrom = { mouse, couch: { ...pos } };
+  dragAt = Date.now();
+  setPhase('held');
 }
 
 export function dragMove(mouse: Point) {
   if (!dragFrom) return;
-  pos = { x: dragFrom.couch.x + mouse.x - dragFrom.mouse.x, y: dragFrom.couch.y + mouse.y - dragFrom.mouse.y };
+  const x = dragFrom.couch.x + mouse.x - dragFrom.mouse.x;
+  const now = Date.now();
+  // How fast he is being swung, smoothed: his legs trail behind.
+  vel.x += ((x - pos.x) / Math.max(0.008, (now - dragAt) / 1000) - vel.x) * 0.3;
+  vel.y += ((dragFrom.couch.y + mouse.y - dragFrom.mouse.y - pos.y) / Math.max(0.008, (now - dragAt) / 1000) - vel.y) * 0.3;
+  dragAt = now;
+  pos = { x, y: dragFrom.couch.y + mouse.y - dragFrom.mouse.y };
   place(pos);
+  deps.onMotion({ vel: clamp(vel.x, -1500, 1500), accel: 0, facing });
 }
 
-/** Snap to the nearest corner of whichever screen the couch was dropped on. Returns the new home. */
-export function dragEnd(): { corner: Corner; displayId: number } | null {
+/** Put down: he lives there now, and that spot is returned. Thrown: he falls down and crawls back home. */
+export function dragEnd(): Home | null {
   if (!dragFrom) return null;
   dragFrom = null;
+  const thrown = Date.now() - dragAt < 80 && Math.hypot(vel.x, vel.y) > THROWN;
+  vel = { x: 0, y: 0 };
+  deps.onMotion({ vel: 0, accel: 0, facing });
   const center = { x: Math.round(pos.x + W / 2), y: Math.round(pos.y + H / 2) };
   const d = screen.getDisplayNearestPoint(center);
   const corner = nearestCorner(d.workArea, center);
-  pos = cornerPoint(d.workArea, corner, W, H);
+  const spot = cornerPoint(d.workArea, corner, W, H);
+  if (!thrown && Math.hypot(pos.x - spot.x, pos.y - spot.y) < NEAR) {
+    pos = spot;
+    place(pos);
+    setPhase('idle');
+    return { corner, displayId: d.id };
+  }
+const a = d.workArea;
+  if (thrown) {
+    void tumble(errandId, a.y + a.height - H - MARGIN);
+    return null;
+  }
+  pos = clampToWork(pos);
   place(pos);
-  return { corner, displayId: d.id };
+  setPhase('idle');
+  return { corner, displayId: d.id, at: { x: clamp((pos.x - a.x) / Math.max(1, a.width - W), 0, 1), y: clamp((pos.y - a.y) / Math.max(1, a.height - H), 0, 1) } };
+  return null;
+}
+
+/** Falls to the bottom of the screen, sits there for a moment, then goes home on hands and knees. */
+async function tumble(id: number, floor: number) {
+  setPhase('falling');
+  const from = { ...pos };
+  const t0 = Date.now();
+  // A home corner at the top has no floor to crawl along: he goes straight back.
+  while (!deps.reducedMotion() && deps.home().corner.startsWith('b') && pos.y < floor) {
+    await delay(16);
+    if (id !== errandId) return; // caught in mid-air, or called to work
+    pos = { x: from.x, y: Math.min(floor, from.y + (GRAVITY / 2) * ((Date.now() - t0) / 1000) ** 2) };
+    place(pos);
+  }
+  setPhase('crawling');
+  await delay(700);
+  if (id === errandId) await goHome(id, true);
 }
 
 /** Put the couch at home without animation (startup, settings change). */

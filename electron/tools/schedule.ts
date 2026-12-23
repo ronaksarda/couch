@@ -1,16 +1,20 @@
 // Timers and schedules, persisted in userData/schedules.json. They survive restarts; overdue ones fire at once.
 import { Notification } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkScheduledStep, type Step } from '../policy';
+import { catalog, checkScheduledStep, type Step, type ToolName } from '../policy';
 import { line } from '../persona';
 import { fmtDate, ids, rt, ToolError, type Tool } from './rt';
 
 type Entry = { id: string; label: string; at: number; repeat: 'none' | 'daily' | 'weekdays'; step: Step | null };
 let entries: Entry[] = [];
 const file = () => join(rt.userData, 'schedules.json');
-const save = () => writeFileSync(file(), JSON.stringify(entries));
+// Temp file then rename: a crash mid-write never leaves half a JSON file.
+const save = () => {
+  writeFileSync(file() + '.tmp', JSON.stringify(entries));
+  renameSync(file() + '.tmp', file());
+};
 
 function next(e: Entry): number | null {
   if (e.repeat === 'none') return null;
@@ -22,11 +26,11 @@ function next(e: Entry): number | null {
 
 async function fire(e: Entry, late: boolean) {
   const note = late ? ' (late: I was off)' : '';
-  new Notification({ title: 'Couch', body: `${e.label}${note}` }).show();
+  new Notification({ title: 'Stick', body: `${e.label}${note}` }).show();
   rt.say(e.step ? line('schedule-fire') : `Reminder: ${e.label}.${late ? ' Late, sorry.' : ''}`);
   if (e.step) {
-    // Re-check at fire time: a schedule may only ever run T0/T1 steps.
-    if (checkScheduledStep(e.step)) return rt.say('That scheduled thing needs a yes now. Skipped it.');
+    // Checked again now: Full control may have been turned off since.
+    if (checkScheduledStep(e.step, undefined, rt.full())) return rt.say('That scheduled thing needs a yes now. Skipped it.');
     await rt.runScheduled(e.step, e.label).catch(() => undefined);
   }
 }
@@ -47,8 +51,10 @@ function tick() {
 export function startSchedules() {
   try {
     entries = JSON.parse(readFileSync(file(), 'utf8')) as Entry[];
-  } catch {
+  } catch (e) {
     entries = [];
+    // Unreadable (not missing): keep it aside instead of overwriting the user's schedules below.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') renameSync(file(), `${file()}.bad-${Date.now()}`);
   }
   // Overdue after a restart: fire immediately, with a note.
   const now = Date.now();
@@ -89,11 +95,12 @@ export const scheduleTools: Record<string, Tool<any>> = {
   },
   'schedule.add': {
     async run(a: { at?: string; inMinutes?: number; repeat: Entry['repeat']; label: string; step: Step | null }) {
-      // Refused at schedule time if the step would need a confirm (T2) or is not a valid catalog step.
-      if (checkScheduledStep(a.step)) throw new ToolError("I can't schedule that. It needs a yes every time.", 'refuse');
+      if (checkScheduledStep(a.step, undefined, rt.full())) throw new ToolError("I can't schedule that. It needs a yes every time.", 'refuse');
       const at = a.inMinutes ? Date.now() + a.inMinutes * 60_000 : new Date(String(a.at)).getTime();
       if (!Number.isFinite(at)) throw new ToolError("That time doesn't make sense.", 'clarify');
-      const e = add(a.label, at <= Date.now() && a.repeat !== 'none' ? (next({ id: '', label: '', at, repeat: a.repeat, step: null }) ?? at) : at, a.repeat, a.step);
+      // Save the parsed args: schema defaults (nameHints, extensions...) must be there when the step fires later.
+      const step = a.step && { ...a.step, args: catalog[a.step.tool as ToolName].args.parse(a.step.args) as Record<string, unknown> };
+      const e = add(a.label, at <= Date.now() && a.repeat !== 'none' ? (next({ id: '', label: '', at, repeat: a.repeat, step: null }) ?? at) : at, a.repeat, step);
       return { say: `Scheduled ${when(e.at)}${a.repeat !== 'none' ? `, ${a.repeat}` : ''}.` };
     },
   },

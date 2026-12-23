@@ -2,16 +2,16 @@ import { app } from 'electron';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { people } from './people';
 
 const API = 'https://api.elevenlabs.io/v1';
 const STT_MODEL = 'scribe_v2'; // verified in ElevenLabs docs (Oct 2026); PRD did not pin one
-const TTS_MODEL = 'eleven_flash_v2_5'; // ~470 ms vs ~820 ms for multilingual_v2 (measured Oct 2026)
+const TTS_MODEL = 'eleven_flash_v2_5'; // starts speaking about a second sooner than the bigger model (measured Dec 2026)
 const FORMAT = 'mp3_44100_128';
-// A lazy guy talks slowly: 0.85x speed, steady delivery. (ElevenLabs allows 0.7 to 1.2.)
-const VOICE = { speed: 0.85, stability: 0.6, similarity_boost: 0.75 };
+const VOICE = { speed: 1.0, stability: 0.5, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true };
 
 const key = () => process.env.ELEVENLABS_API_KEY ?? '';
-const voiceId = () => process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB'; // Adam, a premade voice every account has
+const voiceId = () => process.env.ELEVENLABS_VOICE_ID || 'CwhRBWXzGAHq8TQ4Fs17'; // Roger - natural conversational male
 
 export const sttReady = () => key() !== '';
 export const ttsReady = () => key() !== '' && voiceId() !== '';
@@ -23,8 +23,10 @@ export async function transcribe(audio: Uint8Array, mime: string): Promise<strin
   if (!sttReady()) throw new Error('no-elevenlabs-key');
   const form = new FormData();
   form.append('model_id', STT_MODEL);
+  form.append('tag_audio_events', 'false'); // no "(laughs)" in the request
   // ponytail: audio never touches disk, so there is no file to delete; the buffer is released when this returns.
-  form.append('file', new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), 'speech.webm');
+  for (const p of people()) form.append('keyterms', p.name); // hints for names it would misspell
+  form.append('file', new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), mime === 'audio/wav' ? 'speech.wav' : 'speech.webm');
   const res = await fetch(`${API}/speech-to-text`, {
     method: 'POST',
     headers: { 'xi-api-key': key() },

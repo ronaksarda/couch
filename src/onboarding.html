@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     />
-    <title>Couch setup</title>
+    <title>Stick setup</title>
     <link rel="stylesheet" href="./main.css" />
   </head>
   <body class="page">
@@ -22,10 +22,14 @@
         <progress id="bar" max="100" value="0" hidden></progress>
         <fieldset>
           <legend>API keys (saved only on this PC)</legend>
-          <p class="muted">Fastest setup: paste a free Gemini key and skip the 3 GB local brain. The rest are optional.</p>
+          <p class="muted">Fastest setup: paste a free Gemini key and skip the 3 GB local brain. Free keys have small limits: add Groq or OpenRouter and he shares the work between them. The rest are optional.</p>
           <form id="keysForm" class="keys">
             <label>Gemini (brain) <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get one</a> <span id="k-GEMINI_API_KEY" class="muted"></span>
               <input name="GEMINI_API_KEY" type="password" autocomplete="off" maxlength="200" /></label>
+            <label>Groq (second brain, very fast) <a href="https://console.groq.com/keys" target="_blank" rel="noopener">get one</a> <span id="k-GROQ_API_KEY" class="muted"></span>
+              <input name="GROQ_API_KEY" type="password" autocomplete="off" maxlength="200" /></label>
+            <label>OpenRouter (third brain) <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">get one</a> <span id="k-OPENROUTER_API_KEY" class="muted"></span>
+              <input name="OPENROUTER_API_KEY" type="password" autocomplete="off" maxlength="200" /></label>
             <label>ElevenLabs (voice) <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">get one</a> <span id="k-ELEVENLABS_API_KEY" class="muted"></span>
               <input name="ELEVENLABS_API_KEY" type="password" autocomplete="off" maxlength="200" /></label>
             <label>SerpApi (web and YouTube search) <a href="https://serpapi.com/manage-api-key" target="_blank" rel="noopener">get one</a> <span id="k-SERPAPI_API_KEY" class="muted"></span>
@@ -38,12 +42,12 @@
             <button type="submit">Save keys</button>
           </form>
         </fieldset>
-        <p class="muted">The cloud brain is used only if you paste a Gemini key or pick it in the tray.</p>
+        <p class="muted">The cloud brain is used only if you paste a brain key or pick it in the tray.</p>
         <button id="next0" type="button" class="primary" disabled>Next</button>
       </section>
 
       <section id="s1" aria-labelledby="h1" hidden>
-        <h1 id="h1">Step 2 of 3: what Couch may do</h1>
+        <h1 id="h1">Step 2 of 3: what Stick may do</h1>
         <ul>
           <li>Search and open files in the folders you tick. Copy, move and downloads always ask first.</li>
           <li>Find things on websites you name, play YouTube, dim the screen, launch apps, timers, notes.</li>
@@ -63,6 +67,7 @@
           <legend>Devices</legend>
           <label><input id="simHome" type="checkbox" /> Sim home (pretend devices to play with)</label>
           <label><input id="lan" type="checkbox" /> Look for real devices on my network</label>
+          <label><input id="fullControl" type="checkbox" /> Full control: run commands, send, install and recycle files without asking me first. A malicious page could try to trick him. Off means he asks.</label>
         </fieldset>
         <fieldset id="cloudBox" hidden>
           <legend>Cloud brain</legend>
@@ -88,7 +93,7 @@
 
       <section id="s3" hidden>
         <h1>Done</h1>
-        <p>He is on the couch. Hold the hotkey or click him and ask for something. "Redo setup" lives in the tray.</p>
+        <p>He is in the corner of your screen. Press the hotkey or click him and ask for something. "Redo setup" lives in the tray.</p>
         <button id="close" type="button" class="primary">Close</button>
       </section>
     </main>

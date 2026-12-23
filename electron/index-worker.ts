@@ -160,6 +160,7 @@ async function scan() {
 }
 
 const pending = new Set<string>();
+let overflow = false;
 let timer: NodeJS.Timeout | null = null;
 let busy = false;
 let persistTimer: NodeJS.Timeout | null = null;
@@ -182,6 +183,11 @@ function drain() {
   if (busy) return;
   busy = true;
   void serial(async () => {
+    if (overflow) {
+      overflow = false;
+      pending.clear();
+      return scan();
+    }
     while (pending.size) {
       const batch = [...pending].slice(0, 300);
       for (const p of batch) pending.delete(p);
@@ -213,6 +219,7 @@ function startWatch() {
       const w = watch(r, { recursive: true }, (_ev, file) => {
         if (!file || NOISE.test(basename(file.toString())) || skipSeg(file.toString())) return; // same skips as the scan (dist, venv, .git...)
         if (pending.size < 20_000) pending.add(join(r, file.toString()));
+        else overflow = true; // a huge unzip or sync: rescan once instead of dropping changes
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           timer = null;

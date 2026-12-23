@@ -39,6 +39,8 @@ const DeviceValue = z.union([z.boolean(), z.number(), Short(20)]);
 
 const tool = <S extends z.ZodType>(tier: Tier, anchor: Anchor, desc: string, args: S) => ({ tier, anchor, desc, args });
 
+const Where = z.enum(['desktop', 'documents', 'downloads']);
+
 export const catalog = {
   'file.search': tool(
     0,
@@ -73,6 +75,7 @@ export const catalog = {
     'Find a page or item on a named website.',
     z.object({ site: Short(100), query: Short(150), filetype: z.string().regex(/^[a-z0-9]{1,5}$/).optional() }).strict(),
   ),
+  'web.search': tool(0, 'home', 'Search the whole web and answer: news, weather, prices, scores, facts that change.', z.object({ query: Short(200) }).strict()),
   'web.read': tool(
     0,
     'home',
@@ -98,6 +101,9 @@ export const catalog = {
   'screen.dim': tool(1, 'screenPoint', 'Dim the SCREEN (display) 0 to 85 percent. 0 restores.', z.object({ level: z.number() }).strict()),
   'screen.brightness': tool(1, 'screenPoint', 'Set the real SCREEN brightness 5 to 100, or "up"/"down".', z.object({ level: z.union([z.number(), z.enum(['up', 'down'])]) }).strict()),
   'app.launch': tool(1, 'screenPoint', 'Launch an installed app by name.', z.object({ name: Short(80) }).strict()),
+  'system.volume': tool(1, 'screenPoint', 'Windows SYSTEM volume up, down, or toggle mute (the whole PC, not the in-app player).', z.object({ action: z.enum(['up', 'down', 'mute']) }).strict()),
+  'system.lock': tool(1, 'screenPoint', 'Lock the PC (Windows lock screen).', z.object({}).strict()),
+  'system.sleep': tool(2, 'screenPoint', 'Put the PC to sleep.', z.object({}).strict()),
   'timer.set': tool(1, 'screenPoint', 'Reminder after N minutes with a label.', z.object({ minutes: z.number().positive().max(10080), label: Short(120) }).strict()),
   'clipboard.copy': tool(1, 'screenPoint', 'Copy given text, or a result file path, to the clipboard.', z.object({ text: Short(2000).optional(), ref: Ref.optional() }).strict()),
   'schedule.add': tool(
@@ -128,6 +134,21 @@ export const catalog = {
   'device.discover': tool(0, 'home', 'Look for new devices on the local network.', z.object({}).strict()),
   'device.add': tool(2, 'home', 'Add a discovered device from the results.', z.object({ ref: Ref, name: Short(40), room: Short(40).optional() }).strict()),
   'device.remove': tool(2, 'home', 'Remove a device from the registry.', z.object({ device: Short(60) }).strict()),
+  'window.list': tool(0, 'resultsWindow', 'List open desktop windows (app & title).', z.object({}).strict()),
+  'window.focus': tool(1, 'screenPoint', 'Bring an open window or app to the front by title or ref.', z.object({ title: Short(80).optional(), ref: Ref.optional() }).strict()),
+  'ui.scroll': tool(1, 'screenPoint', 'Scroll up or down on the active window.', z.object({ direction: z.enum(['up', 'down']), amount: z.number().int().min(1).max(10).default(3) }).strict()),
+  'ui.key': tool(1, 'screenPoint', 'Press a keyboard shortcut or key (e.g. "Ctrl+Tab", "Alt+Tab", "Ctrl+L", "Enter").', z.object({ keys: Short(40) }).strict()),
+  'dev.grep': tool(0, 'resultsWindow', 'Search text or symbols in code files inside allowed folders.', z.object({ query: Short(120), folderHint: Short(60).nullable().default(null), extensions: z.array(z.string().regex(/^[a-z0-9]{1,8}$/i)).max(8).default([]) }).strict()),
+  'dev.run': tool(1, 'home', 'Run a safe read-only dev check inside an allowed folder.', z.object({ check: z.enum(['git_status', 'git_diff', 'git_log', 'npm_test', 'npm_typecheck']), folderHint: Short(60).nullable().default(null) }).strict()),
+  // T1 to start: every single action inside the loop is judged on its own by judgeAct below.
+  'shell.run': tool(2, 'home', 'Run one PowerShell command as the normal user: system info, files, git, scripts, processes. Never administrator.', z.object({ command: Short(2000) }).strict()),
+  'file.delete': tool(2, 'resultsWindow', 'Move a result file to the Recycle Bin.', z.object({ ref: Ref }).strict()),
+  'agent.do': tool(1, 'home', 'Operate any app or website on this PC step by step to reach a goal. Also shows the user where something is.', z.object({ goal: Short(4000) }).strict()),
+  'code.write': tool(1, 'home', 'Build something new: a game, web page, tool or script. Makes its own folder, tries it out and opens it. where only when the user names one.', z.object({ what: Short(4000), name: Short(40), where: Where.optional() }).strict()),
+  'code.change': tool(1, 'home', 'Change something you built before ("make the snake faster", "add a menu"). name only when it is not the last one.', z.object({ what: Short(4000), name: Short(40).optional() }).strict()),
+  'mail.draft': tool(1, 'screenPoint', 'Write an email: opens it ready to send in the mail page of the user. You write subject and full body. to = the name or address as said.', z.object({ to: Short(120).optional(), subject: Short(200), body: Short(4000) }).strict()),
+  'folder.open': tool(1, 'screenPoint', 'Open a folder on screen by its name (Downloads, Desktop, Taxes...).', z.object({ name: Short(80) }).strict()),
+  'folder.create': tool(1, 'screenPoint', 'Make a new empty folder.', z.object({ name: Short(60), where: Where.default('desktop') }).strict()),
 } as const;
 
 export type ToolName = keyof typeof catalog;
@@ -135,18 +156,25 @@ export type Step = { tool: ToolName; args: Record<string, unknown> };
 export const isTool = (t: string): t is ToolName => Object.hasOwn(catalog, t);
 
 /** Tools whose result is a result set that "$prev" and "r1".."r5" can point at. */
-export const RESULT_TOOLS: ToolName[] = ['file.search', 'web.find', 'media.search', 'device.discover', 'device.list', 'schedule.list'];
+export const RESULT_TOOLS: ToolName[] = ['file.search', 'web.find', 'web.search', 'media.search', 'device.discover', 'device.list', 'schedule.list', 'window.list', 'dev.grep'];
 
-// T3, never implemented, listed so the refusal is explicit: shell, delete, email, payments, passwords, settings, installs, registry, capture, uploads.
-export const T3 = ['shell', 'delete', 'email', 'message', 'payment', 'password', 'settings', 'install', 'registry', 'screenshot', 'keylog', 'upload'];
+// T3, never a tool of its own: administrator rights, payments, passwords, silent capture, keylogging.
+export const T3 = ['admin', 'payment', 'password', 'screenshot', 'keylog'];
 
 // ---------- dynamic tiers (devices) ----------
 
-const RISKY_KINDS = new Set(['lock', 'garage', 'door', 'gate']);
+export const RISKY_KINDS = new Set(['lock', 'garage', 'door', 'gate']);
 
-/** Tier of one step. Unlocking and opening doors/garages always need a confirm. */
+// Enter can send a half-written message in whatever window is in front, and Win+R opens a command line.
+export const RISKY_KEYS = /^(alt\+f4|ctrl\+w|ctrl\+shift\+w|ctrl\+q|(shift\+)?(delete|del)|(ctrl\+|alt\+|shift\+)?enter|(win|windows|super)\+(r|x))$/i;
+
+/** Tier of one step. Unlocking, opening doors/garages, and closing/destructive keys always need a confirm. */
 export function tierOf(step: Step, deviceKind?: string): Tier {
   const base = catalog[step.tool].tier;
+  if (step.tool === 'ui.key') {
+    const keys = String(step.args.keys ?? '').replace(/\s+/g, '');
+    return RISKY_KEYS.test(keys) ? 2 : base;
+  }
   if (step.tool !== 'device.set') return base;
   const { capability, value } = step.args as { capability: Capability; value: unknown };
   if (capability === 'lock') {
@@ -161,14 +189,155 @@ export function tierOf(step: Step, deviceKind?: string): Tier {
   return base;
 }
 
-/** Schedules may only hold T0/T1 steps; the nested step must be a valid catalog step too. */
-export function checkScheduledStep(step: { tool: string; args: unknown } | null, deviceKind?: string): string | null {
+/** A schedule may only hold a step that would run without a question. With Full control that is nearly everything. */
+export function checkScheduledStep(step: { tool: string; args: unknown } | null, deviceKind?: string, full = false): string | null {
   if (!step) return null;
   if (!isTool(step.tool) || step.tool.startsWith('schedule.')) return 'unknown-or-nested';
   const parsed = catalog[step.tool].args.safeParse(step.args);
   if (!parsed.success) return 'bad-args';
   if (Object.values(step.args as object).some(isRef)) return 'ref-in-schedule';
-  return tierOf({ tool: step.tool, args: parsed.data as Record<string, unknown> }, deviceKind) >= 2 ? 'needs-confirm' : null;
+  const args = parsed.data as Record<string, unknown>;
+  if (tierOf({ tool: step.tool, args }, deviceKind) < 2) return null;
+  const free = full && step.tool !== 'device.set' && (step.tool !== 'shell.run' || judgeCommand(String(args.command), true).mode === 'auto');
+  return free ? null : 'needs-confirm';
+}
+
+// ---------- agent loop: one verdict per action. The model never gets a say in this. ----------
+
+/** One element of the active window, as Windows reports it. Names and values are untrusted text. */
+export interface SceneEl {
+  id: number;
+  type: string; // UI Automation control type: Button, Edit, ListItem...
+  name: string;
+  value?: string;
+  enabled: boolean;
+  focused?: boolean;
+  password?: boolean;
+}
+/** The field that Enter would act on. */
+export type Field = { name: string; type: string; text: string };
+
+export type Act =
+  | { do: 'run'; command: string }
+  | { do: 'open'; app: string; mine?: boolean }
+  | { do: 'focus'; window: string }
+  | { do: 'click'; id: number; button: 'left' | 'right' | 'double' }
+  | { do: 'type'; id?: number; text: string; clear: boolean }
+  | { do: 'key'; keys: string }
+  | { do: 'scroll'; dir: 'up' | 'down' }
+  | { do: 'see'; target: string }
+  | { do: 'point'; id: number; say: string }
+  | { do: 'wait' }
+  | { do: 'read'; find?: string }
+  | { do: 'user'; say: string }
+  | { do: 'done'; say: string; show?: boolean }
+  | { do: 'stuck'; say: string };
+
+/** Not a dead end: the loop tells the model to use "run" instead. */
+export const TERMINAL = 'use run';
+/** Not a dead end either: the user types it, then he carries on. */
+export const PASSWORD = 'Type your password there. I never see it.';
+export type ActVerdict = { mode: 'auto' } | { mode: 'confirm' | 'refuse'; reason: string };
+
+/** Administrator consoles: off limits in every mode. Matched against the process name. */
+const ADMIN_APP = /^(regedit|mmc|consent|credentialuibroker|securityhealthui)$/i;
+const TERMINALS = /^(windowsterminal|openconsole|conhost|cmd|powershell|powershell_ise|pwsh|wsl|bash|mintty|putty)$/i;
+const VAULT = /\b(1password|bitwarden|keepass(xc)?|lastpass|dashlane)\b/i;
+const NO_ADMIN = "That needs administrator rights. I don't do those.";
+const NO_VAULT = "That's your password manager. Turn on Full control if you want me in there.";
+/** What a password manager shows is not sent to the brain until the user agreed. */
+export const isVault = (app: string) => VAULT.test(app);
+
+// These lists catch honest mistakes and obvious tricks; they are not a sandbox. The real wall is that nothing runs elevated.
+const ELEVATED =
+  /\brunas\b|(^|[;|&({\n])\s*g?sudo\b|\bpsexec|\bnet1?\s+(user|localgroup|accounts)\b|\b(add|new|remove|set)-local(user|group)|\bbcdedit\b|\bdiskpart\b|\bformat(-volume|\.com)?\s+[a-z]:|\bformat-volume\b|\b(set|add)-mppreference\b|\b(add|delete|import|(set|new|remove|rename|clear)-item(property)?)\b[^\n]*(\bhklm\b|hkey_local_machine)|\bvssadmin\b|\bcipher\s+\/w|\btakeown\b|\bsc(\.exe)?\s+(create|config|delete|stop)\b|\b(new|set|stop)-service\b|\bset-executionpolicy\b(?![^\n]*-scope\s+(process|currentuser))|\bnetsh\b[^\n]*\b(set|add|delete|reset|import)\b|\/rl\s+highest/i;
+const NEEDS_TAP = [
+  /\b(remove-item|rm|ri|del|erase|rd|rmdir|unlink|clear-content|clear-recyclebin|rimraf|shred)\b|[.:]delete\(|deletefile|deletedirectory/i, // gone for good, unlike Recycle
+  /\b(stop|restart)-computer\b|\bshutdown\b|\blogoff\b/i,
+  /\bgit\s+(push\b.*(--force|-f\b)|reset\s+--hard|clean\b)/i,
+  /-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}|frombase64string|\biex\b|invoke-expression/i, // hides what it does
+  /\.ssh\b|\.aws\b|\.gnupg\b|\.env\b|login data|\bcookies\b|\bcmdkey\b|\bvaultcmd\b|credential|user data\\|key=clear|\bset-executionpolicy\b/i, // secrets, and lowering the guard
+  /\b(curl|wget|iwr|irm|invoke-(webrequest|restmethod))\b.*(\s-(f|t|d|x|method|body|infile)\b|--(data|form|upload|request)|\b(post|put)\b)/i, // sends data out
+  /\bsend-mailmessage\b|\bupload(file|string|data|values)(async|taskasync)?\b|\b(curl|wget|iwr|irm|invoke-(webrequest|restmethod))\b.*(\$\(|https?:\/\/\S*\$|get-content)|\b(scp|sftp|ftp)\b/i, // so does this
+  /\brobocopy\b.*\/(mir|purge|move?)\b/i, // deletes what is not in the other folder
+  /\bschtasks\b|register-scheduledtask|currentversion\\run|\\startup\b/i, // keeps running after today
+];
+
+/** auto, one tap, or never, for a PowerShell command. full = the user turned on Full control. */
+export function judgeCommand(command: string, full: boolean): ActVerdict {
+  if (ELEVATED.test(command)) return { mode: 'refuse', reason: NO_ADMIN };
+  if (!full || NEEDS_TAP.some((r) => r.test(command))) return { mode: 'confirm', reason: `Run: ${command}` };
+  return { mode: 'auto' };
+}
+const MONEY = /\b(pay|pay now|buy|buy now|purchase|place (your |the )?order|order now|check ?out|transfer|send money|donate|subscribe|withdraw|deposit)\b/i;
+const RISKY_CLICK =
+  /\b(send|reply all|submit|post|publish|share|tweet|delete|remove|discard|erase|clear (all|history|data)|empty|trash|uninstall|install|run|update now|restart|shut ?down|reset|format|accept|agree|allow|approve|authori[sz]e|grant|confirm|yes|ok|sign (out|in|up)|log ?(out|in|off)|unsubscribe|leave|block|report|call|video call|join|merge|deploy|save changes|replace|overwrite|don'?t save|close account|deactivate)\b/i;
+/** Rows hold other people's text ("send me the file"), so only a short row name can be a command. */
+const ROWS = new Set(['ListItem', 'DataItem', 'TreeItem', 'TabItem', 'Text', 'Document', 'Group']);
+const FIELDS = new Set(['Edit', 'ComboBox', 'Document']);
+const SEARCHY = /\b(search|find|filter|address|url|look up|go to)\b/i;
+const SAFE_KEYS = /^(tab|shift\+tab|escape|esc|up|down|left|right|pageup|pagedown|home|end|backspace|ctrl\+[aflkt]|ctrl\+(shift\+)?tab|alt\+(left|right))$/i;
+
+type ActCtx = { app: string; title: string; el: SceneEl | null; field: Field | null; full?: boolean };
+
+/** auto, one tap on Yes, or never. Decided from what Windows says the element is, not from what the model says it is doing. */
+export function judgeAct(act: Act, s: ActCtx): ActVerdict {
+  if (act.do === 'run') return judgeCommand(act.command, !!s.full);
+  const v = judgeUi(act, s);
+  if (!s.full || v.mode === 'refuse') return v;
+  // Full control: he sends, deletes and installs without asking. Spending money still takes one tap, and
+  // Enter or a vague button ("OK", no name) can place an order when the page is a checkout.
+  const always = v.mode === 'confirm' && (v.reason.startsWith(PAYS) || v.reason === LEAK || FINAL.test(v.reason) || v.reason.startsWith('Run: ') || PAY_PAGE.test(s.title));
+  return always ? v : { mode: 'auto' };
+}
+
+const PAY_PAGE = new RegExp(`${MONEY.source}|\\b(cart|basket|payments?|billing|banking)\\b`, 'i');
+const PAYS = 'This spends money';
+/** No way back, or it hits everything that is open. */
+const FINAL = /\b(forever|permanent(ly)?|empty|erase|reset|format|restart|shut ?down)\b|shift\+del/i;
+const LEAK = 'Open a long web address. It can carry your data out';
+/** Text from a page could make him put a file or a code into an address. Long ones the user did not give are shown first. */
+export const leaks = (url: string, userText = '') => URL.canParse(url) && plain(new URL(url).pathname + new URL(url).search + new URL(url).hash).length > 300 && !userText.includes(url);
+const plain = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+function judgeUi(act: Exclude<Act, { do: 'run' }>, s: ActCtx): ActVerdict {
+  const app = s.app.replace(/\.exe$/i, '');
+  if (act.do === 'open') {
+    if (/\b(registry|regedit)\b/i.test(act.app)) return { mode: 'refuse', reason: NO_ADMIN };
+    if (leaks(act.app)) return { mode: 'confirm', reason: LEAK };
+    return !s.full && VAULT.test(act.app) ? { mode: 'refuse', reason: NO_VAULT } : { mode: 'auto' };
+  }
+  if (act.do !== 'click' && act.do !== 'type' && act.do !== 'key' && act.do !== 'see') return { mode: 'auto' };
+  if (ADMIN_APP.test(app) || (TERMINALS.test(app) && /^administrator\b/i.test(s.title))) return { mode: 'refuse', reason: NO_ADMIN };
+  if (!s.full && VAULT.test(app)) return { mode: 'refuse', reason: NO_VAULT };
+  if (/^explorer$/i.test(app) && /^run$/i.test(s.title.trim())) return { mode: 'refuse', reason: TERMINAL };
+  if (TERMINALS.test(app)) {
+    if (!s.full) return { mode: 'refuse', reason: TERMINAL };
+    // Text typed here runs as a command, so the command rules apply to it.
+    if (act.do === 'type') return judgeCommand(act.text, true);
+    return act.do === 'key' && s.field?.text ? judgeCommand(s.field.text, true) : { mode: 'auto' };
+  }
+  if (act.do === 'type') {
+    if (s.el?.password || (!s.el && /password|passcode|pin\b/i.test(s.field?.name ?? ''))) return { mode: 'refuse', reason: PASSWORD };
+    return { mode: 'auto' }; // text in a box does nothing until Enter or a button
+  }
+  if (act.do === 'click') {
+    const name = (s.el?.name ?? '').replace(/\s+/g, ' ').trim();
+    const type = s.el?.type ?? '';
+    if (FIELDS.has(type)) return { mode: 'auto' }; // clicking a text field only focuses it
+    if (ROWS.has(type) && name.length > 30) return { mode: 'auto' };
+    if (MONEY.test(name)) return { mode: 'confirm', reason: `${PAYS}: click "${name.slice(0, 80)}"` };
+    if (!name) return { mode: 'confirm', reason: 'Click a button with no name' };
+    return RISKY_CLICK.test(name) ? { mode: 'confirm', reason: `Click "${name.slice(0, 80)}"` } : { mode: 'auto' };
+  }
+  if (act.do === 'key') {
+    const keys = act.keys.replace(/\s+/g, '').replace(/^control\+/i, 'ctrl+');
+    if (/^(win|windows|super)\+(r|x)$/i.test(keys)) return { mode: 'refuse', reason: TERMINAL }; // both lead to a command line
+    if (SAFE_KEYS.test(keys)) return { mode: 'auto' };
+    if (/^(enter|return)$/i.test(keys) && s.field && SEARCHY.test(s.field.name)) return { mode: 'auto' };
+    return { mode: 'confirm', reason: /enter|return/i.test(keys) ? 'Press Enter, which may send this' : `Press ${act.keys}` };
+  }
+  return { mode: 'auto' }; // see: looking is free, its click is judged by the loop
 }
 
 // ---------- device values: clamp in code ----------
@@ -424,23 +593,42 @@ export const dropConfirms = () => confirms.clear();
 export type Verdict = { mode: 'auto' | 'confirm' } | { mode: 'refuse'; reason: string };
 
 /** auto (T0/T1), confirm (T2, or an unfamiliar site), refuse (T3 or a rule broken). */
-export function judgeStep(step: Step, ctx: { userText: string; deviceKind?: string }): Verdict {
+export function judgeStep(step: Step, ctx: { userText: string; deviceKind?: string; full?: boolean; watch?: boolean }): Verdict {
   if (!isTool(step.tool)) return { mode: 'refuse', reason: 'not-in-catalog' };
   const tier = tierOf(step, ctx.deviceKind);
   if (tier >= 3) return { mode: 'refuse', reason: 't3' };
-  if (step.tool === 'schedule.add') {
-    const bad = checkScheduledStep(step.args.step as { tool: string; args: unknown } | null, ctx.deviceKind);
-    if (bad) return { mode: 'refuse', reason: `schedule-${bad}` };
+  if (step.tool === 'shell.run') {
+    const v = judgeCommand(String(step.args.command), !!ctx.full);
+    return v.mode === 'refuse' ? v : { mode: v.mode };
   }
-  if (step.tool === 'web.find' && judgeSite(String(step.args.site), ctx.userText).needsConfirm) return { mode: 'confirm' };
+  if (step.tool === 'schedule.add') {
+    const bad = checkScheduledStep(step.args.step as { tool: string; args: unknown } | null, ctx.deviceKind, ctx.full);
+    if (bad) return { mode: 'refuse', reason: `schedule-${bad}` };
+    // It would fire later as a PC request, with Full control. The watch must never get that.
+    if (ctx.watch && (step.args.step as { tool?: string } | null)?.tool === 'agent.do') return { mode: 'refuse', reason: 'watch-schedule' };
+  }
+  if (step.tool === 'app.launch' && /\b(registry|regedit)\b/i.test(String(step.args.name))) return { mode: 'refuse', reason: 'admin' };
+  if (typeof step.args.url === 'string' && leaks(step.args.url, ctx.userText)) return { mode: 'confirm' };
+  // These run whatever the project's own scripts say.
+  if (!ctx.full && step.tool === 'dev.run' && /^npm/.test(String(step.args.check))) return { mode: 'confirm' };
+  if (!ctx.full && step.tool === 'web.find' && judgeSite(String(step.args.site), ctx.userText).needsConfirm) return { mode: 'confirm' };
+  // A url the model wrote (not a result ref) can come from text in a file or page: unknown hosts the user never named ask first.
+  if (!ctx.full && typeof step.args.url === 'string' && judgeSite(step.args.url, ctx.userText).needsConfirm) return { mode: 'confirm' };
   // The user's own words asked to look at the screen: that is the consent, no extra sheet.
   if (step.tool === 'screen.look' && asksForScreen(ctx.userText)) return { mode: 'auto' };
-  return { mode: tier === 2 ? 'confirm' : 'auto' };
+  // Full control covers this PC. Doors and locks are the front door of a home: always a tap.
+  return { mode: tier === 2 && !(ctx.full && step.tool !== 'device.set') ? 'confirm' : 'auto' };
 }
 
 /** "read my screen", "what's on my screen", "what am I looking at", "explain this error". */
 export const asksForScreen = (text: string) =>
   /\b(my screen|the screen|this screen|on screen|my display|my monitor)\b|what am i looking at|what('?s| is) (this|that) (error|page|window|thing)|read (this|that)\b|look at (this|that)\b/i.test(text);
+
+/** Only a question about the screen, so no plan is needed. "Close the popup on my screen" is a task, not a question. */
+export const onlyLooks = (text: string) =>
+  asksForScreen(text) &&
+  text.length < 200 &&
+  !/\b(click|press|tap|open|close|type|send|text|message|e?mail|reply|move|drag|scroll|delete|remove|save|copy|play|turn|remind|write|create|make|fix|install|download|buy|book|post|fill|change|switch|record|dim|undim|bright(en|er|ness)?|dark(en|er)?|restore)\b/i.test(text);
 
 /** "turn off the lamp", "lights on", "switch the fan off": plain on/off needs no brain. Returns the device words and the state. */
 export function parseQuickPower(text: string): { device: string; on: boolean } | null {
@@ -456,6 +644,9 @@ export function parseQuickPower(text: string): { device: string; on: boolean } |
   return m ? ok(m[1], m[2]) : null;
 }
 
+/** Asked for another moment than now: never start it early. */
+export const FOR_LATER = /\b(every|daily|weekly|weekdays?|tomorrow|tonight|later|remind|timer|alarm|schedule|when|in (\d+|an?|half) \w+|at \d|(on )?(mon|tues|wednes|thurs|fri|satur|sun)days?)\b/i;
+
 const WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, half: 0.5 };
 
 /**
@@ -464,15 +655,23 @@ const WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, f
  * The steps still pass judgeStep like any plan.
  */
 export function quickSteps(text: string): Step[] | null {
+  // A written-out path: only the agent can use one, the file tools take search results.
+  if (/(^|[\s"'])[a-z]:[\\/]/i.test(text) && !FOR_LATER.test(text)) return [{ tool: 'agent.do', args: { goal: text.slice(0, 4000) } }];
   const t = text
     .toLowerCase()
     .replace(/[’`]/g, "'")
-    .replace(/^(hey|hi|yo|ok|okay)\b[ ,]*/, '')
+    .replace(/^(hey|hi|yo|ok|okay)\b[ ,]*(stick\b[ ,]*)?/, '')
     .replace(/\b(couch|please|pls|can you|could you|would you|for me|real quick)\b/g, ' ')
     .replace(/[^a-z0-9%' ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   let m: RegExpExecArray | null;
+  // Messages always go through an app: straight to the agent, no planning call first.
+  if (/^(text|message|whatsapp|dm|reply to) (?!to speech|me\b|size|file)\S+ \S+/.test(t) && !FOR_LATER.test(text)) return [{ tool: 'agent.do', args: { goal: text.trim().slice(0, 4000) } }];
+  // folders
+  if ((m = /^(?:open|show|go to)(?: up| me)? (?:the |my )?(?:(downloads?|documents?|desktop|pictures)(?: folder)?|(.{2,60}) folder)$/.exec(t))) return [{ tool: 'folder.open', args: { name: m[1]?.replace(/^(download|document)$/, '$1s') ?? m[2] } }];
+  if ((m = /^(?:make|create|add)(?: me)?(?: a| an)?(?: new)? folder (?:called|named) (.{1,60}?)(?: (?:on|in|inside) (?:the |my )?(desktop|documents|downloads)(?: folder)?)?$/i.exec(text.trim().replace(/[.!]+$/, ''))) && !/\b(and|then|with|inside)\b/i.test(m[1]))
+    return [{ tool: 'folder.create', args: { name: m[1].replace(/^["']|["']$/g, ''), where: m[2]?.toLowerCase() ?? 'desktop' } }];
   // player
   if ((m = /^(pause|resume|stop|unpause)( (it|that|the (video|music|song|player)))?$/.exec(t)))
     return [{ tool: 'media.control', args: { action: m[1] === 'unpause' ? 'resume' : m[1] } }];
@@ -504,6 +703,23 @@ export function quickSteps(text: string): Step[] | null {
   // notes: "take a note buy milk", "note: call the plumber"
   if ((m = /^(?:take a note|make a note|add a note|note down|note|jot down)(?: that| saying)? (.{2,500})$/.exec(t)))
     return [{ tool: 'note.add', args: { text: text.replace(/^.*?\b(note|jot down)\b[:,]?\s*(that |saying )?/i, '').trim().slice(0, 500) } }];
+  // whole-PC volume and power, the watch remote's main commands: "volume up", "turn it down", "louder", "mute", "lock the pc"
+  const vol = (dir: string, more: string) =>
+    new RegExp(`^(?:turn (?:it |the (?:volume|sound) )?${dir}|turn ${dir} the (?:volume|sound)|(?:volume|sound) ${dir}|${more})$`).test(t);
+  if (vol('up', 'louder|(?:increase|raise) (?:the )?(?:volume|sound)')) return [{ tool: 'system.volume', args: { action: 'up' } }];
+  if (vol('down', 'quieter|softer|(?:decrease|lower|reduce) (?:the )?(?:volume|sound)')) return [{ tool: 'system.volume', args: { action: 'down' } }];
+  if (/^(?:un)?mute(?: (?:it|the (?:pc|computer|laptop|sound|volume)))?$/.test(t)) return [{ tool: 'system.volume', args: { action: 'mute' } }];
+  if (/^lock (?:the |my )?(?:pc|computer|laptop|screen)$/.test(t)) return [{ tool: 'system.lock', args: {} }];
+  if (/^(?:put (?:the |my )?(?:pc|computer|laptop) to sleep|sleep (?:the |my )?(?:pc|computer|laptop))$/.test(t)) return [{ tool: 'system.sleep', args: {} }];
+  // zero-LLM tabs, windows, scroll, and dev checks (instant for watch/desktop)
+  if (/^(?:next|switch) tab$/.test(t)) return [{ tool: 'ui.key', args: { keys: 'Ctrl+Tab' } }];
+  if (/^(?:prev|previous|last) tab$/.test(t)) return [{ tool: 'ui.key', args: { keys: 'Ctrl+Shift+Tab' } }];
+  if (/^(?:alt tab|switch (?:app|window))$/.test(t)) return [{ tool: 'ui.key', args: { keys: 'Alt+Tab' } }];
+  if (/^(?:list|show|what) (?:open )?windows(?: are open)?$/.test(t)) return [{ tool: 'window.list', args: {} }];
+  if ((m = /^scroll (up|down)$/.exec(t))) return [{ tool: 'ui.scroll', args: { direction: m[1] as 'up' | 'down', amount: 3 } }];
+  if (/^(?:check |run )?git status$/.test(t)) return [{ tool: 'dev.run', args: { check: 'git_status' } }];
+  if (/^(?:check |run )?(?:the )?tests?$/.test(t)) return [{ tool: 'dev.run', args: { check: 'npm_test' } }];
+  if (/^(?:check |run )?(?:the )?typecheck$/.test(t)) return [{ tool: 'dev.run', args: { check: 'npm_typecheck' } }];
   return null;
 }
 
@@ -521,6 +737,36 @@ export function addOpen(steps: Step[], userText: string): Step[] {
   if (last?.tool === 'media.search' && /\b(play|put on|listen|watch|start)\b/i.test(userText)) return [...steps, { tool: 'media.play', args: { ref: '$prev' } }];
   return steps;
 }
+
+const MORE_THAN_OPEN = /\b(?:and|then)\s+(?:then\s+)?(?:work|calculate|type|write|send|text|message|tell|find|search|look|play|make|create|add|set|turn|change|click|press|show|go|save|draw|book|post|reply|call|ask)\b/i;
+
+/** "Open WhatsApp and text Sam hi": the app and the job are plain, so no planning call. Gives the app name to check. */
+export const appJob = (text: string) =>
+  /^(?:(?:hey|ok|couch|stick|please|can you)[ ,]+)*(?:open|launch|start)(?: up)? (.{2,40}?),? (?:and|then) (?:then )?(?:work out|calculate|type|write|text|message|send|reply|click|press|search|find)\b/i.exec(text)?.[1] ?? null;
+
+/**
+ * The planner writes its steps blind. These need to see what the step before them did,
+ * so the plan becomes one agent task that looks after every step:
+ * commands and app work mixed with other steps, and changes to existing code.
+ */
+export function toAgent(steps: Step[], userText: string): Step[] {
+  const later = steps.find((s) => s.tool === 'schedule.add');
+  if (later && steps.length > 1) {
+    // "Every day at 9 open Spotify and play lofi", split into a schedule and a step for now: all of it belongs in the schedule.
+    return [{ ...later, args: { ...later.args, step: { tool: 'agent.do', args: { goal: `It is time for this now, do it once: ${userText.slice(0, 3900)}` } } } }];
+  }
+  const has = (re: RegExp) => steps.some((s) => re.test(s.tool));
+  const blind =
+    (steps.length > 1 && has(/^(agent\.do|shell\.run)$/)) ||
+    (has(/^web\.(find|read|open)$/) && steps.length + Number(/\b(and|then|tell me)\b/i.test(userText)) > 1 && /\b(browser|chrome|edge|firefox)\b/i.test(userText)) ||
+    (has(/^dev\./) && /\b(fix|change|edit|update|refactor|debug|add|implement|rename|make|write)\b/i.test(userText));
+  // "Open Calculator and work out 12 times 34" must not end at the open Calculator with a "Done".
+  const onlyOpens = steps.length > 0 && steps.every((s) => s.tool === 'app.launch') && MORE_THAN_OPEN.test(userText);
+  return blind || onlyOpens ? [{ tool: 'agent.do', args: { goal: userText.slice(0, 4000) } }] : steps;
+}
+
+/** Lookups with a limited view. When one finds nothing, the agent can still look on the whole PC or in a real browser. */
+export const RETRY_AS_AGENT = new Set<ToolName>(['file.search', 'web.find', 'web.read', 'dev.grep', 'app.launch', 'window.focus', 'folder.open']);
 
 /** "dim the lights" means real lights when one exists; "screen"/"display" always means the screen overlay. */
 export function routeDim(steps: Step[], userText: string, lights: string[]): Step[] {
@@ -549,6 +795,7 @@ export function parsePick(text: string, items: { detail?: string }[]): number | 
     return hit >= 0 ? hit : null;
   }
   const words = t.split(/\s+/);
+  if (/\b(not|other|another|different|else)\b/.test(t)) return null; // "not that one", "the other one": ask again, never guess item 1
   if (words.length <= 5) {
     for (const w of words) {
       const i = ORDINALS[w];
