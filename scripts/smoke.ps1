@@ -7,8 +7,8 @@ Start-Process $Setup -ArgumentList '/S' -Wait
 $exe = "$env:LOCALAPPDATA\Programs\couch\Stick.exe"
 if (-not (Test-Path $exe)) { throw "Not installed at $exe. Found: $(Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Stick.exe | ForEach-Object FullName)" }
 
-$data = "$env:APPDATA\couch"; $docs = "$env:TEMP\smoke-docs"; $tasks = "$env:TEMP\smoke.txt"
-New-Item -ItemType Directory -Force $data, $docs | Out-Null
+$data = "$env:APPDATA\couch"; $docs = "$HOME\smoke-docs"; $tasks = "$env:TEMP\smoke.txt"
+New-Item -ItemType Directory -Force $data, $docs | Out-Null # not in TEMP: he never looks inside AppData
 'The lease for the blue house ends in May.' | Out-File "$docs\lease.txt" -Encoding utf8
 @{ muted = $true; voice = $false; fullControl = $true; onboarded = $true; simHome = $true; roots = @($docs) } | ConvertTo-Json | Out-File "$data\settings.json" -Encoding ascii
 "#wait 8`nturn off the lamp`nmake a folder called smoke on my desktop`nlist windows" | Out-File $tasks -Encoding ascii

@@ -7,7 +7,10 @@
     <meta name="description" content="Talk or type. Stick opens apps, clicks, writes and searches on Windows, in the background. Free and open source." />
     <meta property="og:title" content="Stick" />
     <meta property="og:description" content="A small stickman who lives on your Windows desktop and works it for you." />
-    <meta property="og:image" content="https://ronaksarda.github.io/couch/stick.png" />
+    <meta property="og:image" content="https://ronaksarda.github.io/couch/card.png" />
+    <meta property="og:url" content="https://ronaksarda.github.io/couch/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet" />
@@ -48,10 +51,10 @@
       <h1>Stick</h1>
       <p class="lede">A small stickman who lives on your Windows desktop and works it for you.</p>
       <div class="get">
-        <a class="dl" href="https://github.com/ronaksarda/couch/releases/latest">Download for Windows</a>
-        <a href="https://github.com/ronaksarda/couch">See the code</a>
+        <a class="dl" href="https://github.com/ronaksarda/couch">Get it on GitHub</a>
+        <a href="https://github.com/ronaksarda/couch/releases">Download the installer</a>
       </div>
-      <p class="small">Windows 10 and 11. Free and open source. Early version: start with small tasks.</p>
+      <p class="small">Windows 10 and 11. Free, open source, bring your own AI key. Early version: start with small tasks.</p>
       <img class="pic" src="stick.png" width="1012" height="393" alt="Stick next to speech balloons. Someone asked him to text Sam on WhatsApp. He lists his steps and asks before he sends." />
 
       <section>
@@ -66,6 +69,16 @@
       </section>
 
       <section>
+        <h2>Make him yours</h2>
+        <ul class="chores">
+          <li><b>Bring your own key.</b> <span>Gemini, Groq, OpenRouter, or anything that speaks the OpenAI format. No subscription, no account with us.</span></li>
+          <li><b>Or no key at all.</b> <span>Run the AI on your own PC with Ollama.</span></li>
+          <li><b>Teach him.</b> <span>"From now on, open links in Edge." He remembers.</span></li>
+          <li><b>Change the code.</b> <span>MIT license: fork it, add a skill, redraw him, sell it if you like. <a href="https://github.com/ronaksarda/couch/blob/main/learn.md">New to code? Start here.</a></span></li>
+        </ul>
+      </section>
+
+      <section>
         <h2>What he may do</h2>
         <p>Before he sends, installs, runs a command or bins a file, he waits for you to tap Yes. You can turn that off with Full control. Even then he asks before deleting for good or spending money, he never types your passwords, and he never runs administrator commands.</p>
         <p class="note">With Full control on, a harmful web page or message could try to trick him. The rules catch the obvious cases, but they are not a sandbox.</p>
@@ -74,7 +87,7 @@
       <section>
         <h2>Set him up</h2>
         <ol>
-          <li>Run the installer. It is not signed yet, so Windows shows a warning: click <b>More info</b>, then <b>Run anyway</b>.</li>
+          <li>Get the installer from <a href="https://github.com/ronaksarda/couch/releases">Releases</a> and run it. It is not signed yet, so Windows shows a warning: click <b>More info</b>, then <b>Run anyway</b>.</li>
           <li>Paste a free Gemini key from <a href="https://aistudio.google.com/apikey">Google AI Studio</a>. That is his brain. Or run the AI on your own PC with Ollama.</li>
           <li>Voice, web search and page reading need their own free keys. Skip any of them.</li>
           <li>Click him, or press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd>, and ask.</li>
