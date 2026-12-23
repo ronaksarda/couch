@@ -33,9 +33,15 @@ function save() {
 }
 
 /** "message Sam on WhatsApp saying I'm late" -> "message sam on whatsapp": the message itself is private and useless for matching. */
+const MESSAGE = /^(?:(?:hey|ok|please|couch|stick|can you|could you)[ ,]+)*((?:text|message|dm|whatsapp|(?:e-?)?mail|tell|reply to) \S+)(?:.*?( (?:on|in|via|with) (?:whatsapp|gmail|outlook|telegram|signal|discord|slack|teams|instagram|messenger))\b)?/;
 export const goalKey = (goal: string) =>
   goal
     .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    // "Text Mom on WhatsApp that I'll be late": only who and where. Everything after that can be the message.
+    .replace(new RegExp(`${MESSAGE.source}.*$`), '$1$2')
+    .replace(/^(.*\b(?:message|text|(?:e-?)?mail) (?:to|for) \S+) .*$/, '$1')
     .replace(/["“”].*$/, '')
     .replace(/\b(saying|says?|that says|telling (him|her|them)|and tell (him|her|them)|with the (message|text))(\s.*)?$/, '')
     .replace(/:\s.*$/, '')

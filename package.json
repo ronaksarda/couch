@@ -1,6 +1,6 @@
 {
   "name": "couch",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A small stickman who lives on your Windows desktop and works it for you, by voice or text.",
   "main": "dist/electron/main.js",
   "license": "MIT",
