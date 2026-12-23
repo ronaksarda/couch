@@ -13,7 +13,7 @@ import { guardPath, resolveDestRoot } from '../policy';
 import { chunks, extractText, fileAttrs } from './extract';
 import { fmtDate, fmtSize, ids, ref, rt, ToolError, type Ctx, type Item, type Tool } from './rt';
 
-// "Open" must never run a program: that is T3 (shell/script execution, installing software).
+// "Open" runs a program only under Full control.
 const EXECUTABLE =
   /\.(exe|com|bat|cmd|msi|msix|msixbundle|appx|appxbundle|appinstaller|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|pif|cpl|lnk|url|website|reg|jar|dll|sys|inf|application|gadget|msc|appref-ms|settingcontent-ms|chm|scf|xll|diagcab|library-ms|search-ms|searchconnector-ms)$/i;
 export const isExecutable = (p: string) => EXECUTABLE.test(p);
@@ -129,7 +129,6 @@ async function readUndo(): Promise<Undo[]> {
 }
 const writeUndo = (u: Undo[]) => writeFile(undoFile(), JSON.stringify(u)).catch(() => undefined);
 
-/** "name (1).ext", "name (2).ext"... never overwrite. */
 /** Opens a local file in the user's default web browser (read from the Windows URL association). False if none found. */
 async function openInBrowser(path: string): Promise<boolean> {
   const url = pathToFileURL(path).href;
@@ -144,6 +143,7 @@ async function openInBrowser(path: string): Promise<boolean> {
   });
 }
 
+/** "name (1).ext", "name (2).ext"... never overwrite. */
 export async function freeName(dir: string, name: string): Promise<string> {
   const e = extname(name);
   const stem = name.slice(0, name.length - e.length);
@@ -170,8 +170,8 @@ const fp = async (src: string, dir: string) => {
 
 type CopyArgs = { ref: string; dest: string; newName?: string };
 
-async function change(kind: 'copy' | 'move', a: CopyArgs, ctx: Ctx) {
-  const src = await resolveFile(ref(a.ref, ctx), ctx);
+async function change(a: CopyArgs, ctx: Ctx) {
+  const src = await resolveFile(ref(a.ref, ctx), ctx, false, true); // true: if it is gone, never switch to another file by itself
   if (typeof src !== 'string') throw new ToolError('That file moved. Find it again first.');
   const dir = await destDir(a.dest);
   const st = await stat(src);
@@ -179,7 +179,7 @@ async function change(kind: 'copy' | 'move', a: CopyArgs, ctx: Ctx) {
 }
 
 async function doChange(kind: 'copy' | 'move', a: CopyArgs, ctx: Ctx) {
-  const { src, dir, st, name } = await change(kind, a, ctx);
+  const { src, dir, st, name } = await change(a, ctx);
   const to = await freeName(dir, name);
   try {
     if (kind === 'copy') await copyFile(src, to, constants.COPYFILE_EXCL);
@@ -217,7 +217,7 @@ export const fileTools: Record<string, Tool<any>> = {
         // Cloud brain: file text leaves only with the toggle on, and after a one-time notice per session.
         if (!rt.settings().sendFileContents) throw new ToolError("File contents stay here. Turn on 'send file contents' in setup, or use the local brain.", 'refuse');
         if (!contentsNoticeShown) {
-          const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['OK', 'No'], defaultId: 1, cancelId: 1, title: 'Couch', message: 'This sends the text of this file to the AI to answer. OK?', detail: 'Only the most relevant parts, to the Gemini API.' });
+          const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['OK', 'No'], defaultId: 1, cancelId: 1, title: 'Stick', message: 'This sends the text of this file to the AI to answer. OK?', detail: 'Only the most relevant parts, to the Gemini API.' });
           if (response !== 0) return { sayKind: 'cancel' };
           contentsNoticeShown = true;
         }
@@ -237,14 +237,14 @@ export const fileTools: Record<string, Tool<any>> = {
       }
       const ans = await answer(a.question, data, ctx.signal);
       // File contents are never spoken (they would go to text-to-speech): the answer stays on the card.
-      return { card: { title: basename(r), body: ans }, say: "Read it. Answer's on the card." };
+      return { card: { title: basename(r), body: ans, show: true }, say: "Read it. Answer's on the card." };
     },
   },
   'file.open': {
     async run(a: { ref: string; browser?: boolean }, ctx) {
       const r = await resolveFile(ref(a.ref, ctx), ctx, true);
       if (typeof r !== 'string') return { items: r.retry, say: r.say };
-      if (isExecutable(r)) throw new ToolError("That's a program. I don't run programs. Show in folder instead?", 'refuse');
+      if (isExecutable(r) && !rt.full()) throw new ToolError("That's a program. I only run programs with Full control on. Show in folder instead?", 'refuse');
       if (a.browser && (await openInBrowser(r))) return { sayKind: 'done' };
       const err = await shell.openPath(r);
       if (err) throw new ToolError("Windows wouldn't open it.");
@@ -261,17 +261,32 @@ export const fileTools: Record<string, Tool<any>> = {
   },
   'file.copy': {
     async prepare(a: CopyArgs, ctx) {
-      const { src, dir, st, name } = await change('copy', a, ctx);
+      const { src, dir, st, name } = await change(a, ctx);
       return { action: 'Copy file', source: src, dest: join(dir, name), size: fmtSize(st.size), fingerprint: () => fp(src, dir) };
     },
     run: (a: CopyArgs, ctx) => doChange('copy', a, ctx),
   },
   'file.move': {
     async prepare(a: CopyArgs, ctx) {
-      const { src, dir, st, name } = await change('move', a, ctx);
+      const { src, dir, st, name } = await change(a, ctx);
       return { action: a.newName ? 'Move and rename file' : 'Move file', source: src, dest: join(dir, name), size: fmtSize(st.size), fingerprint: () => fp(src, dir) };
     },
     run: (a: CopyArgs, ctx) => doChange('move', a, ctx),
+  },
+  'file.delete': {
+    async prepare(a: { ref: string }, ctx) {
+      const r = await resolveFile(ref(a.ref, ctx), ctx, true, true);
+      if (typeof r !== 'string') throw new ToolError(r.say ?? 'That file moved. Search for it again.');
+      return { action: 'Move to the Recycle Bin', source: r, dest: 'Recycle Bin', size: fmtSize((await stat(r)).size), fingerprint: () => fp(r, '') };
+    },
+    async run(a: { ref: string }, ctx) {
+      const r = await resolveFile(ref(a.ref, ctx), ctx, true, true);
+      if (typeof r !== 'string') throw new ToolError('That file moved. Find it again first.');
+      await shell.trashItem(r).catch(() => {
+        throw new ToolError("Windows wouldn't let go of that file. Something has it open.");
+      });
+      return { say: `${basename(r)} is in the Recycle Bin.` };
+    },
   },
   'file.undo': {
     async run() {

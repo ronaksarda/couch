@@ -6,39 +6,17 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://i.ytimg.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     />
-    <title>Couch results</title>
+    <title>Stick: dialogue</title>
     <link rel="stylesheet" href="./main.css" />
   </head>
-  <body class="results compact">
-    <header class="pop-head">
-      <span class="pop-grip" title="Drag to move" aria-hidden="true">⠿</span>
-      <button id="toggle" class="pop-summary" type="button" aria-expanded="false">Nothing yet</button>
-      <button id="close" class="pop-close" type="button" aria-label="Close">✕</button>
-    </header>
-    <main>
-      <h1 class="sr-only">Results</h1>
-      <p id="empty" class="muted">Nothing here yet. Ask me for a file, a video or the lamp.</p>
-      <button id="undo" class="undo" type="button" hidden>Undo last file change</button>
-      <ol id="cards" class="cards" aria-live="polite"></ol>
-    </main>
-    <dialog id="confirm" class="sheet" aria-labelledby="confirmTitle">
-      <h2 id="confirmTitle">You sure?</h2>
-      <dl>
-        <dt>Action</dt>
-        <dd id="cAction"></dd>
-        <dt>From</dt>
-        <dd id="cSource"></dd>
-        <dt>To</dt>
-        <dd id="cDest"></dd>
-        <dt>Size</dt>
-        <dd id="cSize"></dd>
-      </dl>
-      <img id="cImage" class="shot" alt="The screenshot that would be sent" hidden />
-      <div class="sheet-buttons">
-        <button id="yes" class="yes" type="button">Yes</button>
-        <button id="no" type="button">No</button>
-      </div>
-    </dialog>
+  <body class="talk">
+    <h1 class="sr-only">Talk to Stick</h1>
+    <ol id="log" class="log" role="log" aria-live="polite" aria-label="What was said and done"></ol>
+    <form id="ask" class="ask hit">
+      <label for="askText" class="sr-only">Tell Stick what to do</label>
+      <input id="askText" type="text" maxlength="4000" autocomplete="off" placeholder="Tell me what to do" />
+      <button id="stop" type="button" hidden>Stop</button>
+    </form>
     <script type="module" src="./results.ts"></script>
   </body>
 </html>

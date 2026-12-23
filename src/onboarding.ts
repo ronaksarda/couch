@@ -53,6 +53,7 @@ $('save').addEventListener('click', () =>
     lanDiscovery: check('lan').checked,
     sendFileNames: check('sendNames').checked,
     sendFileContents: check('sendContents').checked,
+    fullControl: check('fullControl').checked,
   }),
 );
 $('qForm').addEventListener('submit', (e) => {
@@ -95,6 +96,7 @@ api.on((ev) => {
     check('voice').checked = ev.voice;
     check('simHome').checked = ev.simHome;
     check('lan').checked = ev.lanDiscovery;
+    check('fullControl').checked = ev.fullControl;
     $('cloudBox').hidden = !ev.cloud; // the cloud toggles exist only when the cloud brain is chosen
     check('sendNames').checked = ev.sendFileNames;
     check('sendContents').checked = ev.sendFileContents;

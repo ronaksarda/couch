@@ -26,11 +26,11 @@ function next(e: Entry): number | null {
 
 async function fire(e: Entry, late: boolean) {
   const note = late ? ' (late: I was off)' : '';
-  new Notification({ title: 'Couch', body: `${e.label}${note}` }).show();
+  new Notification({ title: 'Stick', body: `${e.label}${note}` }).show();
   rt.say(e.step ? line('schedule-fire') : `Reminder: ${e.label}.${late ? ' Late, sorry.' : ''}`);
   if (e.step) {
-    // Re-check at fire time: a schedule may only ever run T0/T1 steps.
-    if (checkScheduledStep(e.step)) return rt.say('That scheduled thing needs a yes now. Skipped it.');
+    // Checked again now: Full control may have been turned off since.
+    if (checkScheduledStep(e.step, undefined, rt.full())) return rt.say('That scheduled thing needs a yes now. Skipped it.');
     await rt.runScheduled(e.step, e.label).catch(() => undefined);
   }
 }
@@ -95,8 +95,7 @@ export const scheduleTools: Record<string, Tool<any>> = {
   },
   'schedule.add': {
     async run(a: { at?: string; inMinutes?: number; repeat: Entry['repeat']; label: string; step: Step | null }) {
-      // Refused at schedule time if the step would need a confirm (T2) or is not a valid catalog step.
-      if (checkScheduledStep(a.step)) throw new ToolError("I can't schedule that. It needs a yes every time.", 'refuse');
+      if (checkScheduledStep(a.step, undefined, rt.full())) throw new ToolError("I can't schedule that. It needs a yes every time.", 'refuse');
       const at = a.inMinutes ? Date.now() + a.inMinutes * 60_000 : new Date(String(a.at)).getTime();
       if (!Number.isFinite(at)) throw new ToolError("That time doesn't make sense.", 'clarify');
       // Save the parsed args: schema defaults (nameHints, extensions...) must be there when the step fires later.

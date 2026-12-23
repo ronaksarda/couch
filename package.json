@@ -1,16 +1,23 @@
 {
   "name": "couch",
-  "version": "0.1.0",
-  "description": "A lazy pixel guy on a driving couch who runs errands on your desktop.",
+  "version": "0.2.0",
+  "description": "A small stickman who lives on your Windows desktop and works it for you, by voice or text.",
   "main": "dist/electron/main.js",
   "license": "MIT",
+  "author": "Couch contributors",
+  "homepage": "https://ronaksarda.github.io/couch/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ronaksarda/couch.git"
+  },
   "type": "commonjs",
   "scripts": {
     "start": "npm run build && electron .",
     "dev": "tsc -p . && node -e \"require('vite').createServer({configFile:'vite.config.mts'}).then(s=>s.listen()).then(s=>require('child_process').spawn(require('electron'),['.'],{stdio:'inherit',env:{...process.env,VITE_DEV_SERVER_URL:s.resolvedUrls.local[0]}}).on('exit',()=>process.exit()))\"",
     "build": "tsc -p . && vite build",
     "typecheck": "tsc -p . --noEmit && tsc -p src --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "installer": "npm run build && npx --yes electron-builder@26.18.0 --win --publish never"
   },
   "dependencies": {
     "@mastra/core": "^1.79.0",
@@ -33,5 +40,21 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
+  },
+  "build": {
+    "appId": "tech.couch.app",
+    "productName": "Stick",
+    "artifactName": "Stick-Setup.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/watch.html",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    }
   }
 }

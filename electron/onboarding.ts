@@ -58,7 +58,7 @@ export function startOnboarding() {
 
 // ---------- API keys: typed once in setup, kept in %APPDATA%\couch\.env, never sent back to the page ----------
 
-export const KEY_NAMES = ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'SERPAPI_API_KEY', 'BROWSERBASE_API_KEY', 'BROWSERBASE_PROJECT_ID'] as const;
+export const KEY_NAMES = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ELEVENLABS_API_KEY', 'SERPAPI_API_KEY', 'BROWSERBASE_API_KEY', 'BROWSERBASE_PROJECT_ID'] as const;
 const emitKeys = () => emit({ t: 'obKeys', set: Object.fromEntries(KEY_NAMES.map((k) => [k, !!process.env[k]])) });
 
 /** Empty fields keep the old key. A Gemini key means the user wants the cloud brain: no 3 GB download on a friend's laptop. */
@@ -78,7 +78,7 @@ export function saveKeys(keys: Partial<Record<(typeof KEY_NAMES)[number], string
     process.env[k] = v;
   }
   writeFileSync(file, lines.filter(Boolean).join('\n') + '\n');
-  if (keys.GEMINI_API_KEY?.trim()) {
+  if (keys.GEMINI_API_KEY?.trim() || keys.GROQ_API_KEY?.trim() || keys.OPENROUTER_API_KEY?.trim()) {
     deps.save({ brain: 'gemini' });
     setProvider('gemini');
   }
@@ -123,6 +123,7 @@ export function permissions() {
     cloud: s.brain === 'gemini',
     sendFileNames: s.sendFileNames,
     sendFileContents: s.sendFileContents,
+    fullControl: s.fullControl,
   });
 }
 
@@ -135,7 +136,7 @@ export async function addFolder() {
   emit({ t: 'obFolder', path: p });
 }
 
-export function savePermissions(c: { roots: string[]; voice: boolean; simHome: boolean; lanDiscovery: boolean; sendFileNames: boolean; sendFileContents: boolean }) {
+export function savePermissions(c: { roots: string[]; voice: boolean; simHome: boolean; lanDiscovery: boolean; sendFileNames: boolean; sendFileContents: boolean; fullControl: boolean }) {
   const roots = c.roots.filter((r) => offered.has(r)); // never a path the renderer made up
   const cloud = deps.settings().brain === 'gemini';
   deps.save({
@@ -143,6 +144,7 @@ export function savePermissions(c: { roots: string[]; voice: boolean; simHome: b
     voice: c.voice,
     simHome: c.simHome,
     lanDiscovery: c.lanDiscovery,
+    fullControl: c.fullControl,
     sendFileNames: cloud && c.sendFileNames,
     sendFileContents: cloud && c.sendFileContents,
     onboarded: true,

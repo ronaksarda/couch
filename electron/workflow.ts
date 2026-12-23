@@ -8,13 +8,18 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as drive from './drive';
 import { BrainError, getProvider, plan, TAG_SIZES, ollamaTag } from './gemma';
-import { profileSummary, recordHabit } from './memory';
+import { profileSummary, recallGraph, recordHabit, rememberEdge } from './memory';
+import { learnFrom, recall } from './learn';
+import { people } from './people';
+import { pushWatchEvent } from './watch';
 import { captureError, requestTrace, span, type TraceRef } from './trace';
-import { judgeTone, line, smallTalk, type LineKind, type Tone } from './persona';
-import { addOpen, asksForScreen, parseQuickPower, quickSteps, catalog, createConfirm, isRef, judgeStep, parsePick, routeDim, takeConfirm, type Step } from './policy';
+import { isEcho, judgeTone, line, smallTalk, type LineKind, type Tone } from './persona';
+import { addOpen, appJob, FOR_LATER, onlyLooks, RETRY_AS_AGENT, parseQuickPower, quickSteps, catalog, createConfirm, isRef, judgeStep, parsePick, routeDim, takeConfirm, toAgent, type Step } from './policy';
 import { listDevices, resolveDevice } from './devices/registry';
 import { kindOf, noDeviceLine } from './tools/devices';
 import { tools } from './tools';
+import { lastProject } from './tools/code';
+import { knowsApp, siteUrl } from './tools/local';
 import { rt, ToolError, type ConfirmInfo, type Ctx as ToolCtx, type Item, type Outcome } from './tools/rt';
 import { isNoise } from './voice';
 
@@ -24,11 +29,11 @@ export interface UI {
   thinking(): void;
   idle(): void;
   sulk(): void;
-  cards(items: Item[], picking: boolean): void;
-  card(title: string, body: string): void;
+  /** show = put it on the screen. Otherwise it only lands in the chat. */
+  cards(items: Item[], picking: boolean, show: boolean): void;
+  card(title: string, body: string, show?: boolean): void;
   confirm(id: string, info: { action: string; source: string; dest: string; size: string; image?: string }): void;
   closeConfirm(): void;
-  screenPoint(): { x: number; y: number };
   showTarget(t: drive.Target): void;
   /** A habit crossed 3 uses on 2+ days: offer the last T0/T1 step as a tray shortcut. Never run it automatically. */
   offerShortcut(step: Step): void;
@@ -67,7 +72,8 @@ type Current = { requestId: string; abort: AbortController; trace: TraceRef | nu
 let current: Current | null = null;
 type Pending = { kind: 'pick'; step: string; items: Item[]; timer: NodeJS.Timeout } | { kind: 'confirm'; step: string; timer: NodeJS.Timeout };
 let pending: Pending | null = null;
-const tone: Tone = { strikes: 0, since: 0 };
+let lastAsked = { text: '', at: 0 }; // the request a correction belongs to, for ten minutes
+const tone: Tone = { since: -Infinity };
 let seq = 0; // newest request wins, even while an older one is still being cancelled
 const signals = new Map<string, AbortSignal>(); // requestId -> that run's own cancel signal
 const sig = (requestId: string) => signals.get(requestId) ?? AbortSignal.abort();
@@ -101,6 +107,10 @@ async function exec(step: Step, ctx: ToolCtx): Promise<Outcome> {
   const tool = tools[step.tool];
   const target = targetFor(step, ctx);
   const run = () => span(step.tool, 'tool', () => tool.run(step.args, ctx));
+  if (step.tool === 'agent.do') {
+    handsFull = true;
+    return run().finally(() => (handsFull = false));
+  }
   if (!target) return run();
   ui.showTarget(target);
   let out: Outcome = {};
@@ -116,17 +126,27 @@ async function exec(step: Step, ctx: ToolCtx): Promise<Outcome> {
   return out;
 }
 
-function absorb(s: S, out: Outcome): S {
+/** Only a change to something of theirs is worth a question. Opening, playing or reading the best match is not. */
+function mustPick(s: S, i: number, items: Item[]): boolean {
+  if (items.length < 2) return false;
+  const next = s.steps[i + 1] as Step | undefined;
+  if (next) return Object.values(next.args).includes('$prev') && catalog[next.tool].tier >= 2;
+  return !!items[0].then; // "turn off the lamp" with two lamps
+}
+
+function absorb(s: S, out: Outcome, i: number): S {
   const lines = [...s.lines, ...(out.say ? [out.say] : [])];
-  if (out.card) ui.card(out.card.title, out.card.body);
+  if (out.card) ui.card(out.card.title, out.card.body, out.card.show);
   const items = out.items ?? [];
   if (out.items) {
     lastResults = items;
-    ui.cards(items, items.length > 1 && !out.chosen);
   }
-  const prev = out.chosen ?? (items.length === 1 ? items[0] : out.items ? null : s.prev);
-  const found: LineKind | undefined = out.items && !out.say && items.length && (out.chosen || items.length === 1) ? 'done' : undefined;
-  return { ...s, lines, items, prev, chosen: Boolean(out.chosen) || items.length === 1, kind: out.sayKind ?? found ?? s.kind, failed: s.failed || Boolean(out.failed), stop: s.stop || Boolean(out.failed) };
+  const ask = !out.chosen && mustPick(s, i, items);
+  if (out.items) ui.cards(items, ask, ask || (!out.say && !s.steps[i + 1] && items.length > 1)); // a list they asked for, or a choice only they can make
+  const best = items.length && (items.length === 1 || (!ask && s.steps[i + 1])) ? items[0] : null;
+  const prev = out.chosen ?? best ?? (out.items ? null : s.prev);
+  const found: LineKind | undefined = out.items && !out.say && items.length && (out.chosen || best) ? 'done' : out.items && !out.say && items.length ? 'found' : undefined;
+  return { ...s, lines, items, prev, chosen: Boolean(out.chosen ?? best), kind: out.sayKind ?? found ?? s.kind, failed: s.failed || Boolean(out.failed), stop: s.stop || Boolean(out.failed) };
 }
 
 function stopWith(s: S, text: string, kind: LineKind | null = null): S {
@@ -192,18 +212,29 @@ const planStep = createStep({
         text: s.text,
         turns,
         profile: profileSummary(),
+        memoryGraph: recallGraph(s.text, 5),
+        lessons: recall(s.text).lessons,
         lastResults: lastResults.map((r) => ({ id: r.id, label: hideNames && r.kind === 'file' ? 'file (name not shared)' : `${r.kind}: ${r.title} (${r.detail})` })),
         devices: listDevices().map((d) => d.name),
+        people: people().map((p) => p.name),
+        project: await lastProject(),
         signal: sig(s.requestId),
-        onSlow: () => ui.progress('Still thinking. Slowly.'),
+        onSlow: () => ui.progress('Still thinking.'),
       });
       clearTimeout(stallTimers.get(s.requestId));
       stallTimers.delete(s.requestId);
       console.log(`[couch] plan ${out.ok ? 'ok' : 'invalid'} in ${out.ms} ms`); // timing only, never the text
-      if (!out.ok) return stopWith(s, "I didn't catch that.");
+      // Two unusable plans for a real sentence: work it out step by step instead of giving up.
+      if (!out.ok) return s.text.split(/\s+/).length < 4 || FOR_LATER.test(s.text) ? stopWith(s, "I didn't catch that.") : { ...s, steps: [{ tool: 'agent.do', args: { goal: s.text } }] };
       if (out.plan.clarify) return stopWith(s, out.plan.clarify, 'clarify');
       const lights = listDevices().filter((d) => d.kind === 'light').map((d) => d.name);
-      return { ...s, steps: addOpen(routeDim(out.plan.steps, s.text, lights), s.text), reply: out.plan.reply };
+      // A real answer goes on the card in full; he says the first sentence.
+      const { reply } = out.plan;
+      if (!out.plan.steps.length && reply.length > 200) {
+        ui.card('Answer', reply);
+        return { ...s, reply: `${reply.split(/(?<=[.!?])\s|\n/).filter(Boolean).slice(0, 2).join(' ').slice(0, 240)} The rest is in the chat.` };
+      }
+      return { ...s, steps: toAgent(addOpen(routeDim(out.plan.steps, s.text, lights), s.text), s.text), reply: out.plan.reply };
     } catch (e) {
       if (e instanceof BrainError) return e.problem === 'cancelled' ? { ...s, stop: true } : { ...stopWith(s, brainLine(e)), failed: true };
       throw e;
@@ -219,8 +250,8 @@ const check = createStep({
     if (s.stop) return s;
     const modes: string[] = [];
     for (const step of s.steps as Step[]) {
-      const v = judgeStep(step, { userText: s.text, deviceKind: kindOf(step) });
-      if (v.mode === 'refuse') return stopWith(s, v.reason.startsWith('schedule') ? "I can't schedule that. It needs a yes every time." : line('refuse'));
+      const v = judgeStep(step, { userText: s.text, deviceKind: kindOf(step), full: rt.full(), watch: rt.watch() });
+      if (v.mode === 'refuse') return stopWith(s, v.reason === 'watch-schedule' ? 'Schedule that one from the PC, not the watch.' : v.reason.startsWith('schedule') ? "I can't schedule that. It needs a yes every time." : line('refuse'));
       modes.push(v.mode);
     }
     return { ...s, modes };
@@ -258,8 +289,8 @@ function slot(i: number) {
       const id = randomUUID();
       createConfirm(id, s.requestId, await info.fingerprint());
       sheetId = id;
-      ui.confirm(id, { action: info.action, source: info.source, dest: info.dest, size: info.size, image: info.image });
       ui.say(line('confirm-ask'));
+      ui.confirm(id, { action: info.action, source: info.source, dest: info.dest, size: info.size, image: info.image });
       return suspend({ id });
     },
   });
@@ -271,11 +302,19 @@ function slot(i: number) {
     execute: async ({ inputData: s }) => {
       if (s.stop || i >= s.steps.length) return s;
       const step = s.steps[i] as Step;
+      // Full control: a lookup that finds nothing is not the end. He goes and looks himself.
+      const another = rt.full() && !s.preset && RETRY_AS_AGENT.has(step.tool) && i + 1 < SLOTS;
+      const retry = (): S => {
+        ui.progress('Nothing there. Trying another way.');
+        return { ...s, steps: [...s.steps.slice(0, i + 1), { tool: 'agent.do', args: { goal: s.text } }], modes: [...s.modes.slice(0, i + 1), 'auto'] };
+      };
       try {
-        const out = absorb({ ...s, chosen: false }, await exec(step, toolCtx(s, sig(s.requestId))));
+        const out = absorb({ ...s, chosen: false }, await exec(step, toolCtx(s, sig(s.requestId))), i);
+        if (out.failed && another) return retry();
         return out.failed ? out : { ...out, ran: [...s.ran, step] };
       } catch (e) {
         if (e instanceof drive.Cancelled) return { ...s, stop: true };
+        if (e instanceof ToolError && another && e.kind === 'error') return retry();
         if (e instanceof ToolError) return { ...stopWith(s, e.line, e.kind), failed: e.kind === 'error' || e.kind === 'device-fail' || e.kind === 'device-offline' };
         if (e instanceof BrainError) return e.problem === 'cancelled' ? { ...s, stop: true } : { ...stopWith(s, brainLine(e)), failed: true };
         console.error('[couch] tool failed:', step.tool, e instanceof Error ? e.name : 'unknown');
@@ -294,8 +333,7 @@ function slot(i: number) {
     execute: async ({ inputData: s, resumeData, suspend }) => {
       if (s.stop || i >= s.steps.length || s.chosen || s.items.length < 2) return s;
       const next = s.steps[i + 1] as Step | undefined;
-      const needs = next ? Object.values(next.args).includes('$prev') : true;
-      if (!needs) return s;
+      if (!mustPick(s, i, s.items as Item[])) return s;
       if (!resumeData) {
         ui.say(line('pick-ask'));
         return suspend({ count: s.items.length });
@@ -306,7 +344,7 @@ function slot(i: number) {
       let modes = s.modes;
       const follow = next ? null : followUp(it);
       if (follow) {
-        const v = judgeStep(follow, { userText: s.text, deviceKind: kindOf(follow) });
+        const v = judgeStep(follow, { userText: s.text, deviceKind: kindOf(follow), full: rt.full(), watch: rt.watch() });
         if (v.mode === 'refuse') return stopWith(s, line('refuse'));
         steps = [...steps, follow];
         modes = [...modes, v.mode];
@@ -336,13 +374,13 @@ const respond = createStep({
   execute: async ({ inputData: s }) => {
     if (s.stop && !s.lines.length && !s.kind) return s; // cancelled by a newer request: that one talks
     const last = s.lines.at(-1);
-    // Order: what a tool said > the plan's reply on a plain success or chat > the tool's line bank > "done".
+    // Order: what a tool said > the reply to plain chat > the tool's line bank > "done".
     const kindLine = s.kind ? line(s.kind as LineKind) : '';
-    // A plain success says the plan's own line ("Lamp's off. My arm hurts."): it names the thing, a bank line can't.
     clearTimeout(stallTimers.get(s.requestId));
     stallTimers.delete(s.requestId);
-    const plainDone = !s.kind || s.kind === 'done' || s.kind === 'device-ok';
-    const raw = s.failed || s.stop ? (last ?? kindLine) : (last ?? foundLine(s) ?? ((plainDone && s.reply) || kindLine || line('done')));
+    // The brain wrote s.reply before anything was done: after a task it is a guess or the request said back. Only for chat.
+    const said = last ?? foundLine(s) ?? (s.steps.length ? '' : s.reply);
+    const raw = s.failed || s.stop ? (last ?? kindLine) : said && !isEcho(said, s.text) ? said : kindLine || line(s.steps.length ? 'done' : 'huh');
     const text = rt.settings().speakFileNames ? raw : hideFileNames(raw, lastResults);
     if (text) ui.say(text);
     if (s.failed) ui.sulk();
@@ -361,9 +399,18 @@ const remember = createStep({
     if (turns.length > 5) turns.shift();
     // Habits: tool names only go to memory. A shortcut is only offered for a step that runs without a confirm or a ref.
     for (const st of s.ran as Step[]) {
-      const offer = await recordHabit(st.tool);
+      if (st.tool === 'app.launch' && typeof st.args.name === 'string') rememberEdge('user', 'uses', st.args.name, 'app');
+      else if (st.tool === 'window.focus' && typeof st.args.title === 'string') {
+        rememberEdge('user', 'switches_to', st.args.title, 'app');
+        const t = st.args.title.toLowerCase();
+        pushWatchEvent({ type: 'context', mode: /code|terminal|powershell|cmd|cursor/.test(t) ? 'code' : /chrome|edge|firefox|brave|browser/.test(t) ? 'browser' : 'default' });
+      } else if (st.tool === 'dev.run' && typeof st.args.check === 'string') {
+        rememberEdge('user', 'checks', st.args.check, 'project');
+        pushWatchEvent({ type: 'context', mode: 'code' });
+      }
       const plain = !Object.values(st.args).some(isRef);
-      if (offer && plain && judgeStep(st, { userText: '', deviceKind: kindOf(st) }).mode === 'auto') ui.offerShortcut(st);
+      // Not waited for: the next request must not queue behind a database.
+      void recordHabit(st.tool).then((offer) => offer && plain && judgeStep(st, { userText: '', deviceKind: kindOf(st) }).mode === 'auto' && ui.offerShortcut(st)).catch(() => undefined);
     }
     return s;
   },
@@ -446,27 +493,72 @@ export function answerPick(index: number) {
 
 /** Confirm sheet tap. Ids are checked again inside the step (single use, bound to this request, 60 s). */
 export function answerConfirm(id: string, yes: boolean) {
+  if (asking?.id === id) return asking.done(yes), 'mid' as const; // the task it belongs to is still running
   if (pending?.kind !== 'confirm' || id !== sheetId) return;
   return resume({ yes }); // the watch waits on it to collect the follow-up lines
 }
 
-/** A request is running and not waiting on a pick or confirm. */
-export const busy = () => current !== null && pending === null;
+// ---------- a question in the middle of a running step (the agent loop) ----------
+
+let asking: { id: string; done(yes: boolean): void } | null = null;
+
+/** Same sheet and same rules as a confirm step: a tap only, 60 seconds, and silence means no. A bit the user does by hand gets longer. */
+export function ask(info: { action: string; source: string; dest: string; size: string; image?: string }, signal: AbortSignal, more: { say?: string; ms?: number } = {}): Promise<boolean> {
+  asking?.done(false);
+  return new Promise((resolve) => {
+    const id = randomUUID();
+    const done = (yes: boolean) => {
+      if (asking?.id !== id) return;
+      asking = null;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      ui.closeConfirm();
+      resolve(yes);
+    };
+    const stop = () => done(false);
+    const timer = setTimeout(stop, more.ms ?? CONFIRM_MS);
+    asking = { id, done };
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    ui.say(more.say ?? line('confirm-ask'));
+    ui.confirm(id, info); // after the line, so the question stays the last balloon
+  });
+}
+
+/** The stop hotkey, or "stop" while he is working. */
+export async function stop() {
+  const old = current;
+  if (!old) return false;
+  waiting++; // what the user put in line is dropped too, schedules are not
+  current = null;
+  seq++;
+  clearPending();
+  old.abort.abort();
+  signals.delete(old.requestId);
+  await old.run.cancel().catch(() => undefined);
+  ui.say(line('cancel'));
+  ui.idle();
+  return true;
+}
+
+/** A request is running and not waiting on the user. */
+export const busy = () => current !== null && pending === null && !asking;
 
 /** A new request. While a pick is open, "second"/"none" answers it; anything else cancels the old request and starts fresh. */
-export async function request(text: string, stalled = false, preset: Step[] | null = null) {
-  if (!preset) {
+export async function request(text: string, stalled = false, preset: Step[] | null = null, again = false): Promise<void> {
+  if (!preset && !again) {
     const v = judgeTone(text, tone);
-    if (v.kind === 'refuse' || v.kind === 'apology' || v.kind === 'thanks') {
+    if (v.kind === 'apology' || v.kind === 'thanks') {
       ui.say(v.line);
       return ui.idle();
     }
     if (v.kind === 'warn') ui.say(v.line); // complains, then does it anyway
   }
-  if (pending?.kind === 'confirm' && !preset) {
+  if (!preset && busy() && /^(stop|cancel|abort|halt|wait stop|stop (it|that|now))[.! ]*$/i.test(text.trim())) return void (await stop());
+  if ((pending?.kind === 'confirm' || asking) && !preset) {
     const t = text.toLowerCase().replace(/[^a-z\s]/g, '').trim();
     // A spoken "no" counts. A spoken "yes" does not: a Yes is always a tap, so a voice in the room can't approve a change.
-    if (/^(no|nope|cancel|stop|dont|never ?mind)( thanks)?$/.test(t)) return void resume({ yes: false });
+    if (/^(no|nope|cancel|stop|dont|never ?mind)( thanks)?$/.test(t)) return void (asking ? asking.done(false) : resume({ yes: false }));
     if (/^(yes|yeah|yep|ok|okay|sure|do it|go|confirm)( please)?$/.test(t)) {
       ui.say('Tap Yes on the sheet. Rules.');
       return ui.idle();
@@ -476,6 +568,13 @@ export async function request(text: string, stalled = false, preset: Step[] | nu
     const p = parsePick(text, pending.items);
     if (p !== null) return answerPick(p === 'none' ? -1 : p);
   }
+  // "From now on..." and "no, I meant..." teach him something. The second kind usually is a new request too.
+  const taught = preset ? null : learnFrom(text, Date.now() - lastAsked.at < 10 * 60_000 ? lastAsked.text : null);
+  if (taught?.done) {
+    ui.say(line('learned'));
+    return ui.idle();
+  }
+  if (!preset && !taught) lastAsked = { text, at: Date.now() };
   if (!preset && !pending) {
     // Chit-chat and plain on/off are answered here: instant, and no brain call for "hey, what's up".
     const chat = smallTalk(text);
@@ -486,7 +585,15 @@ export async function request(text: string, stalled = false, preset: Step[] | nu
       return ui.idle();
     }
     // "summarize my screen": skip the planning call, the question is the user's own words.
-    if (asksForScreen(text) && text.length < 200 && !/\b(dim|undim|brightness|bright|brighten|brighter|dark|darken|darker|restore)\b/i.test(text)) preset = [{ tool: 'screen.look', args: { question: text } }];
+    if (onlyLooks(text)) preset = [{ tool: 'screen.look', args: { question: text } }];
+    // "Second", "open the third one": from the list he showed last.
+    const nth = lastResults.length > 1 && /^(?:(?:open|play|show|the|me|please) )*(?:first|second|third|fourth|fifth|last|\d(?:st|nd|rd|th))(?: one)?(?: please)?[.! ]*$/i.test(text.trim()) ? parsePick(text, lastResults) : null;
+    const after = typeof nth === 'number' && lastResults[nth] ? followUp(lastResults[nth]) : null;
+    if (after) preset = [{ ...after, args: after.args.ref === '$prev' ? { ref: lastResults[nth as number].id } : after.args }];
+    const app = preset ? undefined : /^(?:(?:hey|ok|couch|stick|please|can you)[ ,]+)*(?:open (?:up )?(?:chrome|edge|firefox|(?:my |the |a )?browser) and )?(?:open|launch|start|go to)(?: up)? (.{2,40}?)(?:\.com)?(?: please| for me)?[.! ]*$/i.exec(text)?.[1];
+    if (app && (knowsApp(app) || (!/^https:/i.test(app) && siteUrl(app)))) preset = [{ tool: 'app.launch', args: { name: app } }];
+    const job = preset ? null : appJob(text);
+    if (job && knowsApp(job)) preset = [{ tool: 'agent.do', args: { goal: text.slice(0, 4000) } }];
     preset ??= quickSteps(text);
     const quick = preset ? null : parseQuickPower(text);
     const r = quick && resolveDevice(quick.device);
@@ -503,6 +610,11 @@ export async function request(text: string, stalled = false, preset: Step[] | nu
       if (turns.length > 5) turns.shift();
       return ui.idle();
     }
+  }
+  // He works in the background, so a second wish waits its turn. A correction ("no, I meant...") replaces the task.
+  if (handsFull && !taught && !asking) {
+    ui.say(line('queued'));
+    return later(() => request(text, stalled, preset, true));
   }
   const mine = ++seq;
   if (current) {
@@ -527,17 +639,23 @@ export async function request(text: string, stalled = false, preset: Step[] | nu
   await settle(requestId, r as { status: string; suspended?: string[][] });
 }
 
-/** A schedule fired: T0/T1 only, re-judged now, then the couch drives to it like any other errand. */
-export async function runScheduled(step: Step, label: string) {
-  const v = judgeStep(step, { userText: label, deviceKind: kindOf(step) });
-  if (v.mode !== 'auto') return ui.say("That scheduled thing needs a yes now. Skipped it.");
-  try {
-    const out = await requestTrace(null, () => exec(step, { requestId: randomUUID(), userText: label, signal: new AbortController().signal, prev: null, last: [] }));
-    ui.say(out.say ?? line(out.sayKind ?? 'done'));
-    if (out.failed) ui.sulk();
-  } catch (e) {
-    if (e instanceof drive.Cancelled) return;
-    ui.say(e instanceof ToolError ? e.line : line('error'));
-    ui.sulk();
-  }
+let queue: Promise<unknown> = Promise.resolve();
+let waiting = 0; // goes up when Stop clears the line
+let handsFull = false; // the agent loop is on a task
+
+/** He has one pair of hands: this one starts when everything before it is done. */
+function later(job: () => Promise<unknown>, keep = false) {
+  const mine = waiting;
+  const run = queue.then(async () => {
+    while (current) await new Promise((r) => setTimeout(r, 300));
+    if (keep || mine === waiting) await job();
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/** A schedule fired. It runs like any request, so Stop works on it, and it waits its turn: he has one pair of hands. */
+export function runScheduled(step: Step, label: string) {
+  if (judgeStep(step, { userText: label, deviceKind: kindOf(step), full: rt.full() }).mode !== 'auto') return ui.say('That scheduled thing needs a yes now. Skipped it.');
+  return later(() => request(label, false, [step]), true);
 }

@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type RequestListener, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -40,6 +40,17 @@ const Confirm = z.object({ id: z.string().uuid(), yes: z.boolean() });
 
 /** Only the laptop itself and the home network. */
 export const lanOnly = (ip: string | undefined) => !!ip && (ipClass(ip) === 'loopback' || ipClass(ip) === 'private');
+
+export type WatchEvent = { type: 'notify' | 'context'; text?: string; mode?: 'default' | 'code' | 'browser' };
+const sseClients = new Set<ServerResponse>();
+
+/** Push a live notification or app context to any connected watch (no-op if none connected). */
+export function pushWatchEvent(ev: WatchEvent): void {
+  const payload = `data: ${JSON.stringify(ev)}\n\n`;
+  for (const res of sseClients) {
+    try { res.write(payload); } catch { sseClients.delete(res); }
+  }
+}
 
 /** Constant-time compare. Hashing first makes both sides the same length, so the length does not leak either. */
 export function tokenOk(header: string | undefined, token: string): boolean {
@@ -87,8 +98,19 @@ function handler(d: WatchDeps): RequestListener {
       console.log(`[couch] watch ${code} in ${Date.now() - t0} ms`); // never the text, the path or the headers
     };
     if (!lanOnly(req.socket.remoteAddress)) return send(403, { error: 'lan-only' });
-    const path = (req.url ?? '').split('?')[0];
+    const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+    const path = parsedUrl.pathname;
     if (req.method === 'GET' && path === '/') return send(200, d.html);
+    if (req.method === 'GET' && path === '/events') {
+      const qTok = parsedUrl.searchParams.get('token');
+      const auth = req.headers.authorization ?? (qTok ? `Bearer ${qTok}` : undefined);
+      if (!tokenOk(auth, d.token)) return send(401, { error: 'token' });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': ok\n\n');
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
     if (req.method !== 'POST' || !ROUTES.includes(path)) return send(404, { error: 'not-found' });
     // Pairing: the laptop shows a code, the watch sends it back and gets the token. No token needed for these two.
     if (path === '/pin' || path === '/pair') {

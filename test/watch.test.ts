@@ -97,4 +97,25 @@ describe('watch remote', () => {
     expect(await (await c(id)).json()).toEqual({ reply: ['yes'] });
     expect(await (await c(id)).json()).toEqual({ reply: ['Expired, say it again.'] }); // single use
   });
+
+  it('pushes real-time SSE events on /events to authenticated watches', async () => {
+    const { pushWatchEvent } = await import('../electron/watch');
+    const s = await serve();
+    close = s.close;
+    expect((await fetch(`${s.url}/events`)).status).toBe(401);
+    const ac = new AbortController();
+    const res = await fetch(`${s.url}/events?token=${encodeURIComponent(TOKEN)}`, { signal: ac.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = res.body!.getReader();
+    pushWatchEvent({ type: 'notify', text: 'Standup in 5m' });
+    let chunk = '';
+    while (!chunk.includes('Standup in 5m')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunk += new TextDecoder().decode(value);
+    }
+    expect(chunk).toContain('Standup in 5m');
+    ac.abort();
+  });
 });

@@ -8,6 +8,13 @@ describe('instant commands (no brain call)', () => {
     expect(quickSteps('volume 30%')).toEqual([{ tool: 'media.control', args: { action: 'volume', level: 30 } }]);
   });
 
+  it('folders', () => {
+    expect(quickSteps('open my downloads')).toEqual([{ tool: 'folder.open', args: { name: 'downloads' } }]);
+    expect(quickSteps('Open the tax folder')).toEqual([{ tool: 'folder.open', args: { name: 'tax' } }]);
+    expect(quickSteps('create a new folder called Goa Trip in documents')).toEqual([{ tool: 'folder.create', args: { name: 'Goa Trip', where: 'documents' } }]);
+    expect(quickSteps('make a folder called games and put a snake game in it')).toBeNull();
+  });
+
   it('screen dimming, never the lights', () => {
     expect(quickSteps('dim the screen')).toEqual([{ tool: 'screen.dim', args: { level: 50 } }]);
     expect(quickSteps('dim my screen to 30%')).toEqual([{ tool: 'screen.dim', args: { level: 30 } }]);
@@ -58,12 +65,41 @@ describe('instant commands (no brain call)', () => {
     expect(quickSteps('Note: call the plumber.')).toEqual([{ tool: 'note.add', args: { text: 'call the plumber.' } }]);
   });
 
+  it('zero-LLM tabs, windows, scroll, and dev checks', () => {
+    expect(quickSteps('next tab')).toEqual([{ tool: 'ui.key', args: { keys: 'Ctrl+Tab' } }]);
+    expect(quickSteps('previous tab')).toEqual([{ tool: 'ui.key', args: { keys: 'Ctrl+Shift+Tab' } }]);
+    expect(quickSteps('alt tab')).toEqual([{ tool: 'ui.key', args: { keys: 'Alt+Tab' } }]);
+    expect(quickSteps('list open windows')).toEqual([{ tool: 'window.list', args: {} }]);
+    expect(quickSteps('scroll down')).toEqual([{ tool: 'ui.scroll', args: { direction: 'down', amount: 3 } }]);
+    expect(quickSteps('scroll up')).toEqual([{ tool: 'ui.scroll', args: { direction: 'up', amount: 3 } }]);
+    expect(quickSteps('check git status')).toEqual([{ tool: 'dev.run', args: { check: 'git_status' } }]);
+    expect(quickSteps('run tests')).toEqual([{ tool: 'dev.run', args: { check: 'npm_test' } }]);
+    expect(quickSteps('run typecheck')).toEqual([{ tool: 'dev.run', args: { check: 'npm_typecheck' } }]);
+  });
+
   it('real requests still go to the brain', () => {
     for (const t of ['open my resume', 'play something I like', 'find the pricing page on stripe', 'summarize my screen', 'pause and dim the lights']) expect(quickSteps(t), t).toBeNull();
   });
 
   it('local steps still pass the policy check', () => {
     for (const t of ['pause', 'dim the screen', 'set a timer for 5 minutes', 'take a note hi there']) expect(judgeStep(quickSteps(t)![0], { userText: t }).mode, t).toBe('auto');
+  });
+});
+
+describe('messages', () => {
+  it('go straight to the agent, unless they are for later', () => {
+    expect(quickSteps("text mom that I'm late")?.[0]).toEqual({ tool: 'agent.do', args: { goal: "text mom that I'm late" } });
+    expect(quickSteps('text mom happy birthday tomorrow at 6')).toBeNull();
+    expect(quickSteps('text to speech settings')).toBeNull();
+  });
+});
+
+describe('a written-out path', () => {
+  it('goes straight to the agent, unless it is for later', () => {
+    expect(quickSteps('fix the bug in C:/work/app')?.[0].tool).toBe('agent.do');
+    expect(quickSteps('open "D:\\files\\a.pdf"')?.[0].tool).toBe('agent.do');
+    expect(quickSteps('every day at 5 run C:/work/backup.py')).toBeNull();
+    expect(quickSteps('open https://example.com')).toBeNull();
   });
 });
 

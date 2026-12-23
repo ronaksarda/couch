@@ -119,7 +119,7 @@ export const deviceTools: Record<string, Tool<any>> = {
   'device.list': {
     async run(a: { room?: string }) {
       const list = listDevices().filter((d) => !a.room || (d.room ?? '').toLowerCase().includes(a.room.toLowerCase()));
-      if (!list.length) return { say: 'No devices. Just me and the couch.' };
+      if (!list.length) return { say: 'No devices yet.' };
       const items = ids(list.map((d) => ({ kind: 'device' as const, title: d.name, detail: `${d.room ?? ''} · ${d.adapter}`, data: { id: d.id } })));
       return { items, chosen: items[0], say: `${list.length} devices. Panel's open if you want to look.` };
     },

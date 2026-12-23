@@ -39,7 +39,7 @@ function openPlayer(videoId: string, watchUrl: string) {
     player = new BrowserWindow({
       width: 640,
       height: 380,
-      title: 'Couch player',
+      title: 'Stick player',
       autoHideMenuBar: true,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' },
     });
@@ -54,6 +54,8 @@ function openPlayer(videoId: string, watchUrl: string) {
   // Embeds want a referrer; without one YouTube shows error 153.
   void p.loadURL(`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`, { httpReferrer: 'https://couch.tech/' }).catch(() => undefined);
   p.show();
+  p.once('closed', () => rt.redock());
+  rt.redock(); // his dialogue makes room for the player
   // Embed refused or unavailable: YouTube shows an error panel inside the page. Then use the browser.
   setTimeout(async () => {
     if (p.isDestroyed()) return;
@@ -85,7 +87,6 @@ export const mediaTools: Record<string, Tool<any>> = {
       const id = String(it.data.videoId ?? '');
       if (!/^[\w-]{11}$/.test(id)) throw new ToolError("That's not something I can play.", 'refuse');
       void recordPlay(it.title, String(it.data.channel ?? '')); // title + channel only (PRD 8)
-      rt.hideResults(); // it's playing: the options popup would only sit on top of it
       if (it.kind === 'song') {
         await shell.openExternal(`https://music.youtube.com/watch?v=${id}`);
         return { say: "On YouTube Music. I can't touch that tab, by the way." };

@@ -1,0 +1,43 @@
+# Builds the installer, installs it on a clean Windows PC and gives him three small tasks.
+# A tag such as v0.2.0 also publishes it under Releases.
+name: installer
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run installer
+      - name: Install him and try three tasks
+        shell: pwsh
+        run: ./scripts/smoke.ps1 release/Stick-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stick-Setup
+          path: release/Stick-Setup.exe
+          if-no-files-found: error
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Stick-Setup
+      - run: sha256sum Stick-Setup.exe > SHA256.txt
+      - run: gh release create "$GITHUB_REF_NAME" Stick-Setup.exe SHA256.txt --repo "$GITHUB_REPOSITORY" --title "Stick $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

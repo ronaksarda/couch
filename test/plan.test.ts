@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrainError, buildPrompt, newestGemma, parseJson, plan, setProvider, validatePlan } from '../electron/gemma';
-import { asksForScreen, judgeStep, parsePick, parseQuickPower } from '../electron/policy';
+import { asksForScreen, judgeStep, onlyLooks, parsePick, parseQuickPower } from '../electron/policy';
 import { judgeTone, smallTalk } from '../electron/persona';
 import { resolveDevice, SIM_DEVICES } from '../electron/devices/registry';
 
@@ -30,8 +30,14 @@ describe('plan validation', () => {
     expect(ok({ steps: [], clarify: null, reply: 'ok', extra: 1 })).toBe(false);
   });
 
-  it('reply is at most 20 words; clarify comes with no steps', () => {
-    expect(ok({ steps: [], clarify: null, reply: Array(21).fill('word').join(' ') })).toBe(false);
+  it('a question may get a long answer, an action line is cut short; clarify comes with no steps', () => {
+    const long = Array(120).fill('word').join(' ');
+    const reply = (steps: unknown[]) => {
+      const r = validatePlan({ steps, clarify: null, reply: long }, 0);
+      return r.ok && r.plan.reply.length;
+    };
+    expect(reply([])).toBe(long.length);
+    expect(reply([{ tool: 'note.add', args: { text: 'x' } }])).toBe(200);
     expect(ok({ steps: [{ tool: 'note.add', args: { text: 'x' } }], clarify: 'Which one?', reply: '' })).toBe(false);
     expect(ok({ steps: [], clarify: 'Move what?', reply: '' })).toBe(true);
   });
@@ -185,21 +191,17 @@ describe('device names resolve in code', () => {
 });
 
 describe('tone', () => {
-  it('swearing about things is fine; insults get a warning, then a strike, until sorry', () => {
-    const t = { strikes: 0, since: 0 };
+  it('an insult gets one line back, never a strike: the work still gets done', () => {
+    const t = { since: -Infinity };
     expect(judgeTone('open this fucking spreadsheet', t, 1).kind).toBe('ok');
-    expect(judgeTone('play kung fu panda', t, 1).kind).toBe('ok');
-    expect(judgeTone('fuck you, open spotify', t, 2).kind).toBe('warn');
-    expect(judgeTone('play music', t, 3).kind).toBe('ok');
-    expect(judgeTone('you are so useless', t, 4).kind).toBe('refuse');
-    expect(judgeTone('play music', t, 5).kind).toBe('refuse');
+    expect(judgeTone('sorry, open spotify', t, 1).kind).toBe('ok');
+    for (const now of [2, 3, 4]) expect(judgeTone('you are so useless', t, now).kind).toBe('warn');
+    expect(judgeTone('play music', t, 5).kind).toBe('ok');
     expect(judgeTone('ok sorry man', t, 6).kind).toBe('apology');
-    expect(judgeTone('play music', t, 7).kind).toBe('ok');
   });
 
-  it('strikes expire after 30 minutes; thanks alone is thanks, thanks plus a request is a request', () => {
-    const t = { strikes: 2, since: 0 };
-    expect(judgeTone('play music', t, 31 * 60_000).kind).toBe('ok');
+  it('thanks alone is thanks, thanks plus a request is a request', () => {
+    const t = { since: -Infinity };
     expect(judgeTone('thanks man!', t).kind).toBe('thanks');
     expect(judgeTone('thanks, now open spotify', t).kind).toBe('ok');
   });
@@ -252,6 +254,8 @@ describe('screen reading', () => {
     expect(asksForScreen('summarize my screen')).toBe(true);
     expect(asksForScreen('what am I looking at')).toBe(true);
     expect(asksForScreen('open my resume')).toBe(false);
+    for (const q of ['summarize my screen', 'what does this error mean, what is this error']) expect(onlyLooks(q), q).toBe(true);
+    for (const q of ['close the popup on my screen', 'read this and email it to mom', 'click the blue button on the screen', 'explain this error and fix it']) expect(onlyLooks(q), q).toBe(false);
     expect(judgeStep(step, { userText: 'read my screen' }).mode).toBe('auto');
     expect(judgeStep(step, { userText: 'help me with this' }).mode).toBe('confirm');
   });
@@ -263,5 +267,18 @@ describe('answers read like text, not LaTeX', () => {
     expect(plainText(String.raw`defines $f : \mathbb{Z} \to \mathbb{Z}_6$ where $f(n) = n \text{ mod } 6$.`)).toBe('defines f : ℤ → ℤ₆ where f(n) = n mod 6.');
     expect(plainText(String.raw`kernel is $6\mathbb{Z}$ (or $\{..., -12, -6, 0, 6, 12, ...\}$), **done**`)).toBe('kernel is 6ℤ (or {..., -12, -6, 0, 6, 12, ...}), done');
     expect(plainText('x^2 + y_{12}')).toBe('x² + y₁₂');
+  });
+});
+
+describe('assistant upgrade planner & memoryGraph', () => {
+  it('validates window.focus, web.search, dev.run and injects memoryGraph into prompt', async () => {
+    const { buildPrompt, validatePlan } = await import('../electron/gemma');
+    expect(validatePlan({ steps: [{ tool: 'window.focus', args: { title: 'Chrome' } }], clarify: null, reply: 'Switching.' }, 0).ok).toBe(true);
+    expect(validatePlan({ steps: [{ tool: 'window.focus', args: {} }], clarify: null, reply: 'Switching.' }, 0).ok).toBe(false);
+    expect(validatePlan({ steps: [{ tool: 'web.search', args: { query: 'weather in Delhi' } }, { tool: 'web.open', args: { ref: '$prev' } }], clarify: null, reply: 'Looking.' }, 0).ok).toBe(true);
+    expect(validatePlan({ steps: [{ tool: 'dev.run', args: { check: 'git_status' } }], clarify: null, reply: 'Checking.' }, 0).ok).toBe(true);
+
+    const p = buildPrompt({ text: 'text Mom', memoryGraph: ['Mom uses WhatsApp Web'] });
+    expect(p.user).toContain('Mom uses WhatsApp Web');
   });
 });

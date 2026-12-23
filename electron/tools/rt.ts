@@ -25,7 +25,8 @@ export interface Outcome {
   chosen?: Item;
   say?: string;
   sayKind?: LineKind;
-  card?: { title: string; body: string };
+  /** show: the user has to read it now. Otherwise it only lands in the chat. */
+  card?: { title: string; body: string; show?: boolean };
   failed?: boolean;
 }
 
@@ -67,12 +68,24 @@ export const rt = {
   },
   say: (_text: string) => undefined as void,
   progress: (_text: string) => undefined as void,
+  /** Short "Click Search" note in the bubble while he works. Never spoken, never queued. */
+  status: (_text: string) => undefined as void,
+  /** Ask for a tap on Yes in the middle of a tool. False on No, a timeout (one minute unless ms says otherwise), or a cancelled request. */
+  ask: async (_info: Omit<ConfirmInfo, 'fingerprint'>, _signal: AbortSignal, _more?: { say?: string; ms?: number }): Promise<boolean> => false,
   /** Keep the couch above overlays it created. */
   raise: () => undefined as void,
-  /** Put the results popup away (a video started: the popup would only cover it). */
-  hideResults: () => undefined as void,
-  /** Run a T0/T1 step that a schedule fired (the couch drives to it). */
-  runScheduled: async (_step: Step, _label: string) => undefined as void,
+  /** Place the dialogue again (a video started: it must not cover the player). */
+  redock: () => undefined as void,
+  /** The agent loop is using the mouse: only the Stop button and the Yes/No buttons of the dialogue take clicks. */
+  working: (_on: boolean) => undefined as void,
+  /** Leave his own windows out of the next screenshot. */
+  hideFromShots: (_on: boolean) => undefined as void,
+  /** Full control is on, and this request did not come from the watch. */
+  full: () => false as boolean,
+  /** This request came from the watch. */
+  watch: () => false as boolean,
+  /** Run a step that a schedule fired. */
+  runScheduled: async (_step: Step, _label: string): Promise<void> => undefined,
 };
 
 export function ref(r: unknown, ctx: Ctx): Item {
