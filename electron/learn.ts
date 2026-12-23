@@ -32,7 +32,7 @@ function save() {
   renameSync(`${file}.tmp`, file); // a crash never leaves half a file
 }
 
-/** "message Sam on WhatsApp saying I'm late" -> "message sam on whatsapp": the message itself is private and useless for matching. */
+/** "message Mom on WhatsApp saying I'm late" -> "message mom on whatsapp": the message itself is private and useless for matching. */
 const MESSAGE = /^(?:(?:hey|ok|please|couch|stick|can you|could you)[ ,]+)*((?:text|message|dm|whatsapp|(?:e-?)?mail|tell|reply to) \S+)(?:.*?( (?:on|in|via|with) (?:whatsapp|gmail|outlook|telegram|signal|discord|slack|teams|instagram|messenger))\b)?/;
 export const goalKey = (goal: string) =>
   goal
@@ -107,7 +107,7 @@ const WRONG = /^(?!no (?:problem|worries|thanks|thank|need|idea|way|rush)\b)(?:n
 
 /**
  * Is this the user teaching him? A rule applies to everything. A correction belongs to the last request.
- * done = nothing left to do, just acknowledge. Otherwise the text is also a new request ("no, I meant the other Sam").
+ * done = nothing left to do, just acknowledge. Otherwise the text is also a new request ("no, I meant the other Ana").
  */
 export function learnFrom(text: string, lastGoal: string | null, now = Date.now()): { done: boolean } | null {
   const t = text.trim().replace(/\s+/g, ' ').slice(0, 200);

@@ -11,11 +11,11 @@ vi.mock('electron', () => ({ app: { getPath: () => dir } }));
 
 it('a line that only says the request back is noticed, news is not', () => {
   expect(isEcho('Opening WhatsApp.', 'open WhatsApp')).toBe(true);
-  expect(isEcho('Texting Sam that you are late.', 'text Sam that I am late')).toBe(true);
+  expect(isEcho('Texting Mom that you are late.', 'text Mom that I am late')).toBe(true);
   expect(isEcho('It is raining in Paris.', 'what is the weather in Paris')).toBe(false);
-  expect(isEcho('Sent.', 'text Sam hi')).toBe(false);
+  expect(isEcho('Sent.', 'text Mom hi')).toBe(false);
   expect(isEcho('Paris has 2 rivers.', 'how many rivers has Paris')).toBe(false);
-  expect(isEcho('Which Sam?', 'text Sam')).toBe(false);
+  expect(isEcho('Which Mom?', 'text Mom')).toBe(false);
 });
 
 it('sorry with a request in it is a request', () => {

@@ -99,7 +99,7 @@ export interface PlanInput {
   now?: Date;
   profile?: string;
   memoryGraph?: string[];
-  /** Rules the user taught him ("always open links in Edge", "no, I meant the other Sam"). */
+  /** Rules the user taught him ("always open links in Edge", "no, I meant the other Ana"). */
   lessons?: string[];
   turns?: { user: string; reply: string }[];
   lastResults?: { id: string; label: string }[];

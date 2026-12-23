@@ -740,7 +740,7 @@ export function addOpen(steps: Step[], userText: string): Step[] {
 
 const MORE_THAN_OPEN = /\b(?:and|then)\s+(?:then\s+)?(?:work|calculate|type|write|send|text|message|tell|find|search|look|play|make|create|add|set|turn|change|click|press|show|go|save|draw|book|post|reply|call|ask)\b/i;
 
-/** "Open WhatsApp and text Sam hi": the app and the job are plain, so no planning call. Gives the app name to check. */
+/** "Open WhatsApp and text Mom hi": the app and the job are plain, so no planning call. Gives the app name to check. */
 export const appJob = (text: string) =>
   /^(?:(?:hey|ok|couch|stick|please|can you)[ ,]+)*(?:open|launch|start)(?: up)? (.{2,40}?),? (?:and|then) (?:then )?(?:work out|calculate|type|write|text|message|send|reply|click|press|search|find)\b/i.exec(text)?.[1] ?? null;
 

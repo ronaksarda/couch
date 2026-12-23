@@ -14,14 +14,14 @@ beforeEach(() => {
 
 describe('recipes', () => {
   it('remembers what worked and offers it for a similar request, also after a restart', () => {
-    recordRun('message Sam on WhatsApp saying I am late', ['open WhatsApp', 'click "Sam"'], true);
+    recordRun('message Mom on WhatsApp saying I am late', ['open WhatsApp', 'click "Mom"'], true);
     initLearn(dir);
-    expect(recall('message Mom on WhatsApp: dinner?').recipe).toEqual(['open WhatsApp', 'click "Sam"']);
+    expect(recall('message Dad on WhatsApp: dinner?').recipe).toEqual(['open WhatsApp', 'click "Mom"']);
     expect(recall('what is the weather').recipe).toEqual([]);
   });
 
   it('never stores the message itself', () => {
-    recordRun('text Sam on WhatsApp saying the code is 4411', ['open WhatsApp'], true);
+    recordRun('text Mom on WhatsApp saying the code is 4411', ['open WhatsApp'], true);
     recordRun('tell the group: party at mine', [], false, 'no group');
     expect(readFileSync(file, 'utf8')).not.toMatch(/4411|party/);
     expect(goalKey('write a note in OneNote')).toBe('write a note in onenote');
@@ -44,10 +44,10 @@ describe('corrections', () => {
   });
 
   it('ties a correction to the last request, and still lets it run as a request', () => {
-    expect(learnFrom('no, I meant Sam Lee', 'message Sam on WhatsApp')).toEqual({ done: false });
-    expect(recall('message Sam on WhatsApp').lessons[0]).toContain('I meant Sam Lee');
+    expect(learnFrom('no, I meant Ana Lee', 'message Mom on WhatsApp')).toEqual({ done: false });
+    expect(recall('message Mom on WhatsApp').lessons[0]).toContain('I meant Ana Lee');
     expect(recall('dim the screen').lessons).toEqual([]);
-    expect(learnFrom("that's wrong", 'message Sam on WhatsApp')).toEqual({ done: true });
+    expect(learnFrom("that's wrong", 'message Mom on WhatsApp')).toEqual({ done: true });
   });
 
   it('leaves ordinary talk alone', () => {
@@ -70,7 +70,7 @@ it('survives a damaged file, shows what it knows, and forgets on request', () =>
 it('the text of a message never lands in the file', () => {
   for (const [said, kept] of [
     ["Text Mom on WhatsApp that I'll be late", 'text mom on whatsapp'],
-    ['hey couch, text Sam the door code is 4417', 'text sam'],
+    ['hey couch, text Mom the door code is 4417', 'text mom'],
     ['Mail Priya that the slides are late', 'mail priya'],
     ['send a message to Roy I quit', 'send a message to roy'],
     ['open calculator and work out 12 times 34', 'open calculator and work out 12 times 34'],
