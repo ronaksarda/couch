@@ -1,4 +1,4 @@
-// First run: 0 brain check, 1 permissions (clicks), 2 five spoken questions. "Redo setup" runs it again.
+// First run: 0 brain check, 1 permissions (clicks), 2 five spoken questions. Tray, "AI keys and setup" runs it again.
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,8 +61,8 @@ export function startOnboarding() {
 export const KEY_NAMES = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ELEVENLABS_API_KEY', 'SERPAPI_API_KEY', 'BROWSERBASE_API_KEY', 'BROWSERBASE_PROJECT_ID'] as const;
 const emitKeys = () => emit({ t: 'obKeys', set: Object.fromEntries(KEY_NAMES.map((k) => [k, !!process.env[k]])) });
 
-/** Empty fields keep the old key. A Gemini key means the user wants the cloud brain: no 3 GB download on a friend's laptop. */
-export function saveKeys(keys: Partial<Record<(typeof KEY_NAMES)[number], string>>) {
+/** Writes values into his own .env and uses them at once. */
+export function putEnv(values: Record<string, string>) {
   const file = join(app.getPath('userData'), '.env');
   let lines: string[] = [];
   try {
@@ -70,14 +70,17 @@ export function saveKeys(keys: Partial<Record<(typeof KEY_NAMES)[number], string
   } catch {
     // first save
   }
-  for (const k of KEY_NAMES) {
-    const v = keys[k]?.trim();
-    if (!v) continue;
+  for (const [k, v] of Object.entries(values)) {
     lines = lines.filter((l) => !l.startsWith(`${k}=`));
     lines.push(`${k}=${v}`);
     process.env[k] = v;
   }
   writeFileSync(file, lines.filter(Boolean).join('\n') + '\n');
+}
+
+/** Empty fields keep the old key. A Gemini key means the user wants the cloud brain: no 3 GB download on a friend's laptop. */
+export function saveKeys(keys: Partial<Record<(typeof KEY_NAMES)[number], string>>) {
+  putEnv(Object.fromEntries(KEY_NAMES.flatMap((k) => (keys[k]?.trim() ? [[k, keys[k].trim()]] : []))));
   if (keys.GEMINI_API_KEY?.trim() || keys.GROQ_API_KEY?.trim() || keys.OPENROUTER_API_KEY?.trim()) {
     deps.save({ brain: 'gemini' });
     setProvider('gemini');

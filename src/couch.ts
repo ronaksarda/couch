@@ -159,7 +159,7 @@ function readAloud(it: Line) {
 }
 
 function play(it: Line) {
-  audioCtx ??= new AudioContext();
+  audioCtx ??= new AudioContext({ latencyHint: 0.2 }); // 170 ms of sound in reserve, not 10: a busy PC tore his voice apart
   const el = new Audio(URL.createObjectURL(new Blob([it.bytes as Uint8Array<ArrayBuffer>], { type: 'audio/mpeg' })));
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = 512;

@@ -5,45 +5,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stick</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; color: #fff; font: 18px/1.3 system-ui, sans-serif; }
-  /* Round 432x432 screen: keep everything inside the circle. */
-  main { box-sizing: border-box; height: 100%; padding: 12% 15%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
-  button { font-size: 18px; min-width: 64px; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 22px; background: #ffb46b; color: #111; }
-  button:disabled { opacity: 0.4; }
-  #mic { width: 38vmin; height: 38vmin; min-width: 96px; min-height: 96px; border-radius: 50%; font-size: 22px; font-weight: 600; }
-  #mic.on { background: #ff5a4e; color: #fff; }
-  #no { background: #555; color: #fff; }
-  .row { display: flex; gap: 6px; width: 100%; }
-  .quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; width: 100%; }
-  .quick button { min-width: 0; min-height: 30px; padding: 4px 9px; font-size: 12px; border-radius: 14px; background: #262626; color: #ffb46b; }
-  input { box-sizing: border-box; flex: 1; min-width: 0; font-size: 16px; padding: 6px 10px; border: 0; border-radius: 14px; }
-  #send { min-width: 44px; padding: 6px 10px; font-size: 16px; }
-  #out { font-size: 16px; white-space: pre-line; max-height: 30%; overflow: auto; }
+  /* Everything is sized by the screen (vmin), so it is big on any watch. First screen: one huge button. The rest is below, scroll. */
+  html, body { margin: 0; height: 100%; scrollbar-width: none; background: #111; color: #fff; font: 7vmin/1.3 system-ui, sans-serif; }
+  main { text-align: center; }
+  #first { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vmin; padding: 7vmin 13vmin; }
+  #more { padding: 0 14vmin 28vmin; display: flex; flex-direction: column; gap: 4vmin; }
+  button { font: inherit; border: 0; border-radius: 10vmin; background: #ffb46b; color: #111; min-height: 18vmin; padding: 2vmin 6vmin; }
+  button:disabled { opacity: 0.45; }
+  #mic { flex: none; width: 52vmin; height: 52vmin; padding: 0; border-radius: 50%; font-size: 11vmin; font-weight: 700; }
+  #out:not(:empty) + #mic:not(.on) { width: 44vmin; height: 44vmin; } /* room for the answer */
+  #mic.on { background: #ff5a4e; color: #fff; font-size: 9vmin; }
+  #out { font-size: 7vmin; white-space: pre-line; max-height: 28vmin; overflow: auto; }
   #out.err { color: #ff8a80; }
-  #yn { display: none; gap: 8px; }
+  #yn { display: none; gap: 4vmin; }
+  #yn button { width: 34vmin; height: 34vmin; border-radius: 50%; font-size: 10vmin; font-weight: 700; }
+  #no { background: #555; color: #fff; }
+  body.ask #mic { display: none; }
+  body.ask #yn { display: flex; }
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 3vmin; }
+  .quick button { background: #262626; color: #ffb46b; padding: 2vmin; }
+  input { box-sizing: border-box; width: 100%; min-height: 18vmin; font: inherit; padding: 2vmin 5vmin; border: 0; border-radius: 9vmin; }
 </style>
 </head>
 <body>
 <main>
-  <button id="mic">Talk</button>
-  <div id="out" role="status"></div>
-  <div id="yn"><button id="yes">Yes</button><button id="no">No</button></div>
-  <div class="quick" aria-label="Quick actions">
-    <button data-cmd="next tab">Tab</button>
-    <button data-cmd="list open windows">Win</button>
-    <button data-cmd="what is on my screen">Screen</button>
-    <button data-cmd="mute">Mute</button>
-    <button data-cmd="lock the PC">Lock</button>
+  <div id="first">
+    <div id="out" role="status"></div>
+    <button id="mic">Talk</button>
+    <div id="yn"><button id="yes">Yes</button><button id="no">No</button></div>
   </div>
-  <div class="row">
+  <div id="more">
     <input id="t" autocomplete="off" enterkeyhint="send" maxlength="300" aria-label="Type instead">
-    <button id="send" aria-label="Send">&#10148;</button>
+    <button id="send">Send</button>
+    <div class="quick" aria-label="Quick actions">
+      <button data-cmd="next tab">Tab</button>
+      <button data-cmd="list open windows">Win</button>
+      <button data-cmd="what is on my screen">Screen</button>
+      <button data-cmd="mute">Mute</button>
+      <button data-cmd="lock the PC">Lock</button>
+    </div>
   </div>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
   let token = '';
-  try { token = localStorage.getItem('couchToken') || ''; } catch {}
+  try {
+    // The normal page hands its secret to the secure page, so nobody pairs twice. It is taken out of the address at once.
+    const handed = /^#t=(.+)$/.exec(location.hash);
+    if (handed) localStorage.setItem('couchToken', decodeURIComponent(handed[1])), history.replaceState(null, '', '/');
+    token = localStorage.getItem('couchToken') || '';
+  } catch {}
   let confirmId = '';
   let rec = null;
   const quickBtns = [...document.querySelectorAll('.quick button')];
@@ -65,7 +76,6 @@
     es.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data);
-        if (msg.type === 'notify' && msg.text) show([msg.text]);
         if (msg.type === 'context' && msg.mode) applyPreset(msg.mode);
       } catch {}
     };
@@ -77,10 +87,11 @@
     $('t').placeholder = token ? 'or type' : 'Code';
     $('t').inputMode = token ? 'text' : 'numeric';
     $('t').maxLength = token ? 300 : 4;
+    $('mic').textContent = token ? 'Talk' : 'Code';
     if (token) return void connectEvents();
     show(['Getting a code...']);
     fetch('/pin', { method: 'POST' })
-      .then((r) => show(r.ok ? ['Type the 4-digit code shown on the PC'] : [r.status === 403 ? 'Pairing locked. Restart Stick.' : 'Error ' + r.status], !r.ok))
+      .then((r) => show(r.ok ? ['Type the 4 digits shown on the PC'] : [r.status === 403 ? 'Pairing locked. Restart Stick.' : 'Error ' + r.status], !r.ok))
       .catch(() => show(["Can't reach PC"], true));
   }
   async function pair(code) {
@@ -93,12 +104,13 @@
       token = (await r.json()).token;
       try { localStorage.setItem('couchToken', token); } catch {}
       mode();
-      show(['Paired. Tap the box and talk.']);
+      show(['Paired. Tap Talk.']);
     } catch {
       show(["Can't reach PC"], true);
     }
   }
   function show(lines, err) {
+    if (document.activeElement !== $('t')) scrollTo(0, 0); // the answer is at the top
     $('out').className = err ? 'err' : '';
     $('out').textContent = lines.slice(0, 3).join('\n'); // the full answer is on the laptop's card
   }
@@ -125,9 +137,9 @@
       if (!r.ok) return show(['Error ' + r.status], true);
       const j = await r.json();
       confirmId = j.confirm ? j.confirm.id : '';
-      $('yn').style.display = confirmId ? 'flex' : 'none';
-      const lines = j.confirm ? [j.confirm.summary, ...j.reply] : j.reply;
-      show(j.heard ? ['"' + j.heard + '"', ...lines] : lines);
+      document.body.className = confirmId ? 'ask' : '';
+      // The watch is only the remote: the PC shows and says the answer. Here: what was heard, or the question that needs a tap.
+      show(j.confirm ? [j.confirm.summary] : [j.heard ? '"' + j.heard + '"' : '\u2713']);
     } catch {
       show(["Can't reach PC"], true);
     } finally {
@@ -136,55 +148,106 @@
     }
   }
 
-  // Tap to talk, tap again to send. Stops by itself after 10 s.
-  async function talk() {
+  // Tap, talk, done: it stops when you stop talking. Tap again to send at once.
+  async function talk(byItself) {
     if (rec) return rec.stop();
-    if (!token) return show(['Type the code below first'], true);
-    // Browsers allow the page mic only on https. On http the keyboard's own mic still works: open the keyboard.
-    if (!window.isSecureContext || !navigator.mediaDevices) {
-      $('t').focus();
-      return show(['Tap the mic on the keyboard, speak, then send']);
-    }
+    if (!token) return $('t').focus();
+    if (!window.isSecureContext || !navigator.mediaDevices) return noMic();
+    let stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
-      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks = [];
-      r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      r.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        rec = null;
-        $('mic').className = '';
-        $('mic').textContent = 'Talk';
-        const mime = (r.mimeType || type || 'audio/webm').replace(/\s+/g, '');
-        if (chunks.length) post('/audio', new Blob(chunks, { type: mime }), mime);
-      };
-      r.start();
-      rec = r;
-      $('mic').className = 'on';
-      $('mic').textContent = 'Send';
-      show(['Listening...']);
-      setTimeout(() => r.state === 'recording' && r.stop(), 10000);
-    } catch {
-      $('t').focus();
-      show(['Mic blocked. Use the keyboard mic.'], true);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      return show(['No microphone (' + e.name + '). Scroll down to type.'], true);
     }
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+    const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks = [];
+    const heard = listenLevel(stream, () => r.state === 'recording' && r.stop());
+    r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    r.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const spoke = heard();
+      rec = null;
+      $('mic').className = '';
+      $('mic').textContent = 'Talk';
+      const mime = (r.mimeType || type || 'audio/webm').replace(/\s+/g, '');
+      if (!spoke || !chunks.length) return show([byItself ? '' : 'I heard nothing. Tap and talk.']);
+      post('/audio', new Blob(chunks, { type: mime }), mime);
+    };
+    r.start();
+    rec = r;
+    $('mic').className = 'on';
+    $('mic').textContent = 'Listening';
+    show(['']);
+  }
+
+  /** Calls stop 1.3 s after the last word, after 5 s of nothing, or after 15 s. Returns: was there any speech? */
+  function listenLevel(stream, stop) {
+    const t0 = Date.now();
+    let last = 0;
+    let floor = 1;
+    let ctx = null;
+    let an = null;
+    try {
+      ctx = new AudioContext();
+      an = ctx.createAnalyser();
+      an.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(an);
+      ctx.resume();
+    } catch {}
+    const buf = new Uint8Array(1024);
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (an && ctx.state === 'running') {
+        an.getByteTimeDomainData(buf);
+        const level = Math.sqrt(buf.reduce((n, v) => n + (v - 128) ** 2, 0) / buf.length) / 128;
+        if (now - t0 > 150) floor = Math.min(floor, Math.max(level, 0.004)); // the first moment is the microphone starting
+        if (level > Math.max(0.02, floor * 3)) last = now;
+      } else last = last || now; // no level to read on this watch: record a fixed time
+      const fixed = !an || ctx.state !== 'running';
+      if (now - t0 > (fixed ? 5000 : 15000) || (!fixed && (last ? now - last > 1300 : now - t0 > 5000))) stop();
+    }, 100);
+    return () => (clearInterval(timer), ctx && ctx.close(), last > 0);
+  }
+
+  // Browsers give a page the microphone only on a secure address. So the first tap goes there once.
+  let warned = false;
+  function noMic() {
+    let tried = '';
+    try { tried = localStorage.getItem('triedSecure') || ''; } catch {}
+    if (tried) {
+      $('t').focus();
+      return show(['Tap the mic on the keyboard']);
+    }
+    if (!warned) {
+      warned = true;
+      $('mic').textContent = 'Go';
+      return show(['Once: at the warning, tap Advanced, Proceed']);
+    }
+    try { localStorage.setItem('triedSecure', '1'); } catch {}
+    location.href = 'https://' + location.hostname + ':' + (Number(location.port) + 1) + '/#t=' + encodeURIComponent(token);
   }
 
   function send() {
     const v = $('t').value.trim();
     if (!v || $('send').disabled) return;
     $('t').value = '';
+    $('t').blur(); // close the keyboard, the answer is behind it
     if (!token) return pair(v);
     post('/cmd', JSON.stringify({ text: v }));
   }
 
-  $('mic').onclick = talk;
+  $('mic').onclick = () => talk(false);
+  // Spoken or typed on the watch keyboard: it goes out when the keyboard closes. No extra tap.
+  $('t').addEventListener('blur', () => setTimeout(() => $('t').value.trim() && send(), 150));
+  $('t').addEventListener('input', () => !token && $('t').value.trim().length === 4 && send());
   $('send').onclick = send;
   $('t').addEventListener('keydown', (e) => e.key === 'Enter' && send());
   $('yes').onclick = () => post('/confirm', JSON.stringify({ id: confirmId, yes: true }));
   $('no').onclick = () => post('/confirm', JSON.stringify({ id: confirmId, yes: false }));
   mode();
+  // Microphone already allowed: open the page and talk, no tap at all.
+  if (token && window.isSecureContext && navigator.permissions) navigator.permissions.query({ name: 'microphone' }).then((p) => p.state === 'granted' && talk(true)).catch(() => {});
 </script>
 </body>
 </html>

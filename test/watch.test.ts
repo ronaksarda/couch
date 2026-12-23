@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createWatchServer, lanOnly, tokenOk, type WatchDeps, type WatchReply } from '../electron/watch';
+import { createWatchServer, lanAddress, lanOnly, tokenOk, type WatchDeps, type WatchReply } from '../electron/watch';
 
 const TOKEN = 'test-token-0123456789';
 
@@ -121,14 +121,20 @@ describe('watch remote', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     const reader = res.body!.getReader();
-    pushWatchEvent({ type: 'notify', text: 'Standup in 5m' });
+    pushWatchEvent({ type: 'context', mode: 'code' });
     let chunk = '';
-    while (!chunk.includes('Standup in 5m')) {
+    while (!chunk.includes('"mode":"code"')) {
       const { value, done } = await reader.read();
       if (done) break;
       chunk += new TextDecoder().decode(value);
     }
-    expect(chunk).toContain('Standup in 5m');
+    expect(chunk).toContain('"mode":"code"');
     ac.abort();
   });
+});
+
+it('gives the Wi-Fi address, not one of a virtual network', () => {
+  const at = (address: string, internal = false) => [{ address, internal, family: 'IPv4' }] as never;
+  expect(lanAddress({ 'vEthernet (WSL)': at('172.20.0.1'), Ethernet: at('10.0.0.7'), 'Wi-Fi': at('192.168.1.20') })).toBe('192.168.1.20');
+  expect(lanAddress({ 'Loopback': at('127.0.0.1', true) })).toBeNull();
 });

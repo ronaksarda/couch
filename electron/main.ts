@@ -3,6 +3,8 @@ import { app, BrowserWindow, powerSaveBlocker, dialog, globalShortcut, ipcMain, 
 import { config as loadEnv } from 'dotenv';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import type { Server } from 'node:http';
 import { z } from 'zod';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import { ASKS_HELP, HELP, HELP_SAID, line, type LineKind } from './persona';
@@ -29,7 +31,7 @@ import { playerBounds } from './tools/media';
 import { cancelSchedule, listSchedules, startSchedules } from './tools/schedule';
 import { cleanupSessions } from './tools/web';
 import { rt, type Item } from './tools/rt';
-import { pushWatchEvent, startWatch, watchCert, type WatchReply } from './watch';
+import { lanAddress, startWatch, watchCert, type WatchReply } from './watch';
 
 // Chromium gives audio "focus" to one player at a time: a video starting paused his voice. Both play now.
 app.commandLine.appendSwitch('disable-features', 'AudioFocusEnforcement,MediaSessionService,HardwareMediaKeyHandling');
@@ -76,6 +78,7 @@ let sulkTimer: NodeJS.Timeout | null = null;
 let watchOut: WatchReply | null = null; // what he says during a watch request, sent back to the watch
 let watchJob: Promise<unknown> | null = null;
 let watchAsked: () => void = () => undefined;
+let watchServers: Server[] = [];
 
 // ---------- helpers ----------
 
@@ -112,8 +115,7 @@ function say(text: string, cacheAudio = false) {
   const id = ++sayId;
   emit(couch, { t: 'say', id, text });
   emit(results, { t: 'say', id, text });
-  if (watchOut) watchOut.reply.push(text);
-  else pushWatchEvent({ type: 'notify', text });
+  watchOut?.reply.push(text);
   demoLog({ say: text, id });
   if (guy === 'idle') setGuy('talking');
   if (!settings.voice || settings.muted) return;
@@ -359,7 +361,7 @@ function keyNotices() {
   ];
   const now = missing.filter(([k, gone]) => gone && !told.includes(k));
   if (!now.length) return;
-  showCard('Missing keys', now.map(([k, , what]) => `No ${k}: no ${what}. Paste it in tray, Redo setup.`).join('\n'));
+  showCard('Missing keys', now.map(([k, , what]) => `No ${k}: no ${what}. Right-click my icon near the clock, then AI keys and setup.`).join('\n'));
   writeFileSync(file, JSON.stringify([...told, ...now.map(([k]) => k)]));
 }
 
@@ -1013,7 +1015,9 @@ function buildTray() {
     { label: 'Reduced motion', type: 'checkbox', checked: settings.reducedMotion, click: (i) => saveAndApply({ reducedMotion: i.checked }) },
     { type: 'separator' },
     { label: 'What leaves this machine', click: showPrivacy },
-    { label: 'Redo setup', click: () => onboarding.startOnboarding() },
+    { label: 'AI keys and setup...', click: () => onboarding.startOnboarding() },
+    { label: 'Connect a watch...', click: () => void connectWatch() },
+    ...(watchToken() ? [{ label: 'Turn the watch off', click: () => (saveAndApply({ watch: false }), stopWatchRemote()) }] : []),
     { label: 'Forget me', click: () => void doForgetMe() },
     { label: 'About', click: about },
     { label: 'Quit', click: () => app.quit() },
@@ -1055,6 +1059,62 @@ function lockDown() {
 }
 
 const KEY_PAGES = ['https://aistudio.google.com/apikey', 'https://elevenlabs.io/app/settings/api-keys', 'https://serpapi.com/manage-api-key', 'https://www.browserbase.com/settings'];
+
+// ---------- watch remote (docs/WATCH.md) ----------
+
+const watchToken = () => {
+  const t = process.env.COUCH_WATCH_TOKEN ?? '';
+  return settings.watch && t.length >= 16 ? t : '';
+};
+
+function stopWatchRemote() {
+  for (const s of watchServers.splice(0)) s.closeAllConnections(), s.close();
+}
+
+async function startWatchRemote() {
+  stopWatchRemote();
+  const run = (text: string) => forWatch(() => (isQuit(text) ? say("Can't quit from the watch. Use the tray.") : handleText(text))); // it could not reopen him
+  const html = readFileSync(join(app.getAppPath(), 'electron', 'watch.html'), 'utf8');
+  const tls = await watchCert(app.getPath('userData'));
+  if (!watchToken()) return; // switched off meanwhile
+  watchServers = startWatch(
+    {
+      token: watchToken(),
+      html,
+      busy: workflow.busy,
+      showPin: (pin) => {
+        summon();
+        say(`Watch code: ${pin.split('').join(' ')}. Type it on the watch.`);
+      },
+      run,
+      // Same rule as the couch mic: voice off means no audio leaves the machine.
+      hear: async (bytes, mime) => {
+        if (!settings.voice || !sttReady()) return { reply: ['Voice is off on the PC. Use the keyboard.'] };
+        let text: string;
+        try {
+          text = (await transcribe(bytes, mime)).trim().slice(0, 300);
+        } catch (e) {
+          console.error('[couch] watch stt failed:', e instanceof Error ? e.name : 'unknown');
+          return { reply: ["Couldn't hear that. Try again."] };
+        }
+        return { heard: text, ...(await run(text)) };
+      },
+      confirm: (id, yes) => forWatch(() => workflow.answerConfirm(id, yes)),
+    },
+    tls,
+  );
+}
+
+/** Tray, "Connect a watch": makes the secret by itself, so nobody has to edit a file. */
+async function connectWatch() {
+  if ((process.env.COUCH_WATCH_TOKEN ?? '').length < 16) onboarding.putEnv({ COUCH_WATCH_TOKEN: randomBytes(24).toString('hex') });
+  saveAndApply({ watch: true });
+  if (!watchServers.length) await startWatchRemote();
+  const ip = lanAddress();
+  showCard('Connect a watch', ip
+    ? `1. Put the watch on the same Wi-Fi as this PC.\n2. If Windows asks about the network, choose Allow.\n3. On the watch, open Samsung Internet and go to\n\nhttp://${ip}:8787\n\n4. Type the 4-digit code that I show here.\n5. Tap the text box, tap the keyboard's mic, and talk.\n\nA phone works the same way.`
+    : 'This PC is not on a Wi-Fi or home network. Connect it first, then try again.');
+}
 
 // ---------- demo run (for recording): COUCH_DEMO=<file>, one request per line, "#wait N" pauses N seconds ----------
 
@@ -1234,41 +1294,7 @@ app.whenReady().then(() => {
   if (process.env.COUCH_DEMO) void runDemo(process.env.COUCH_DEMO);
   // Real devices have no push channel here: refresh the panel every 15 s while it is visible.
   setInterval(() => devices.isVisible() && listDevices().some((d) => d.adapter !== 'sim') && void pushDeviceList(), 15_000).unref();
-  // Watch remote (docs/WATCH.md): off unless a token is set. Quit is refused from the watch: it could not reopen him.
-  const token = process.env.COUCH_WATCH_TOKEN ?? '';
-  if (token.length < 16) console.log('[couch] watch remote off: set COUCH_WATCH_TOKEN (16+ characters) to turn it on');
-  else {
-    const run = (text: string) => forWatch(() => (isQuit(text) ? say("Can't quit from the watch. Use the tray.") : handleText(text)));
-    const html = readFileSync(join(app.getAppPath(), 'electron', 'watch.html'), 'utf8');
-    void watchCert(userData).then((tls) =>
-      startWatch(
-        {
-          token,
-          html,
-          busy: workflow.busy,
-          showPin: (pin) => {
-            summon();
-            say(`Watch code: ${pin.split('').join(' ')}. Type it on the watch.`);
-          },
-          run,
-          // Same rule as the couch mic: voice off means no audio leaves the machine.
-          hear: async (bytes, mime) => {
-            if (!settings.voice || !sttReady()) return { reply: ['Voice is off on the PC. Use the keyboard.'] };
-            let text: string;
-            try {
-              text = (await transcribe(bytes, mime)).trim().slice(0, 300);
-            } catch (e) {
-              console.error('[couch] watch stt failed:', e instanceof Error ? e.name : 'unknown');
-              return { reply: ["Couldn't hear that. Try again."] };
-            }
-            return { heard: text, ...(await run(text)) };
-          },
-          confirm: (id, yes) => forWatch(() => workflow.answerConfirm(id, yes)),
-        },
-        tls,
-      ),
-    );
-  }
+  if (watchToken()) void startWatchRemote();
 });
 
 app.on('before-quit', () => {
